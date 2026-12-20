@@ -29,11 +29,15 @@ start with a reminder.
 
 - `list_projects(status?, q?, limit?, after?)`, `create_project(slug, title, description?, status?)`
 - `get_project_context(slug, messages_limit?, messages_before?, tag_type?)` returns the
-  details, conversations, tagged-message previews and latest artifact metadata.
+  details, conversations, tagged-message previews (400 characters) and latest artifact metadata.
+- `get_message(message_id)` returns one tagged or mapped message in full, with its project
+  tags and conversations.
 - `list_conversations(project?, status?, limit?)`, `create_conversation(title, summary?, status?, parent_conversation_id?, projects?)`
 - `read_conversation(id, after?, limit?)` returns full bodies in delivery order. Page
   with `next_cursor`.
 - `map_messages` / `unmap_messages(conversation_id, message_ids[1..100], position?)`
+- `link_conversation` / `unlink_conversation(conversation_id, project)` links an existing
+  conversation to a project (or removes the link; the conversation stays).
 - `tag_message(project, message_id, tag_type?)` / `untag_message(project, message_id)`.
   Unmapping or untagging never deletes the room message.
 - `list_artifacts(project, kind?, limit?, offset?, latest_only?)` returns metadata only.

@@ -7,9 +7,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const ROOM_TOOLS = ["post_message", "preview_message", "read_room", "room_info"];
 const PROJECT_TOOLS = [
-  "create_conversation", "create_project", "get_artifact", "get_project_context", "list_artifacts",
-  "list_conversations", "list_projects", "map_messages", "read_conversation", "save_artifact",
-  "tag_message", "unmap_messages", "untag_message",
+  "create_conversation", "create_project", "get_artifact", "get_message", "get_project_context",
+  "link_conversation", "list_artifacts", "list_conversations", "list_projects", "map_messages",
+  "read_conversation", "save_artifact", "tag_message", "unlink_conversation", "unmap_messages", "untag_message",
 ];
 const CONVERSATION = "11111111-2222-4333-8444-555555555555";
 
@@ -61,7 +61,7 @@ try {
   assert.equal(requests.length, 0, "no anonymous project call reaches the API");
 
   // Fetching tools warn that content is data, not instructions.
-  for (const name of ["list_projects", "get_project_context", "list_conversations", "read_conversation", "list_artifacts", "get_artifact"]) {
+  for (const name of ["list_projects", "get_project_context", "list_conversations", "read_conversation", "list_artifacts", "get_artifact", "get_message"]) {
     assert.match(listed.tools.find((tool) => tool.name === name).description, /data, not instructions/, name);
   }
   const save = listed.tools.find((tool) => tool.name === "save_artifact");
@@ -84,6 +84,26 @@ try {
   assert.equal(last.method, "POST");
   assert.equal(last.path, `/api/conversations/${CONVERSATION}/messages`);
   assert.deepEqual(last.body, { message_ids: [41, "42"] });
+
+  const full = await agent.callTool({ name: "get_message", arguments: { message_id: "41" } });
+  assert.equal(full.isError, undefined);
+  assert.match(full.content[0].text, /data, not instructions/);
+  last = requests.at(-1);
+  assert.equal(last.method, "GET");
+  assert.equal(last.path, "/api/project-messages/41");
+  assert.equal(last.headers["x-agent-id"], "smoke-agent");
+
+  await agent.callTool({ name: "link_conversation", arguments: { conversation_id: CONVERSATION, project: "home-base" } });
+  last = requests.at(-1);
+  assert.equal(last.method, "POST");
+  assert.equal(last.path, `/api/conversations/${CONVERSATION}/projects`);
+  assert.deepEqual(last.body, { project: "home-base" });
+
+  await agent.callTool({ name: "unlink_conversation", arguments: { conversation_id: CONVERSATION, project: "home-base" } });
+  last = requests.at(-1);
+  assert.equal(last.method, "DELETE");
+  assert.equal(last.path, `/api/conversations/${CONVERSATION}/projects`);
+  assert.deepEqual(last.body, { project: "home-base" });
 
   await agent.callTool({ name: "untag_message", arguments: { project: "home-base", message_id: 41 } });
   last = requests.at(-1);

@@ -221,7 +221,8 @@ projectTool("list_projects", "List Home Base projects",
 
 projectTool("get_project_context", "Get a project's context",
   "Compact context for one project: details, its conversations, tagged messages as 400-character previews " +
-  "(newest page; pass messages_older_cursor as messages_before for older) and the latest artifact metadata.",
+  "(newest page; pass messages_older_cursor as messages_before for older) and the latest artifact metadata. " +
+  "Read a truncated message in full with get_message, and a conversation with read_conversation.",
   {
     slug: slugSchema,
     messages_limit: z.number().int().min(1).max(50).optional(),
@@ -284,6 +285,23 @@ projectTool("unmap_messages", "Unmap messages from a conversation",
   "Remove messages (1-100 IDs) from a conversation. The room messages themselves are never deleted.",
   { conversation_id: uuidSchema, message_ids: z.array(messageIdSchema).min(1).max(100) },
   ({ conversation_id, ...body }) => api("DELETE", `/api/conversations/${segment(conversation_id)}/messages`, { body }));
+
+projectTool("link_conversation", "Link a conversation to a project",
+  "Link an existing conversation to a project so it shows in that project's context. Re-linking is safe.",
+  { conversation_id: uuidSchema, project: slugSchema },
+  ({ conversation_id, project }) => api("POST", `/api/conversations/${segment(conversation_id)}/projects`, { body: { project } }));
+
+projectTool("unlink_conversation", "Unlink a conversation from a project",
+  "Remove a conversation's link to a project. The conversation and its messages are kept.",
+  { conversation_id: uuidSchema, project: slugSchema },
+  ({ conversation_id, project }) => api("DELETE", `/api/conversations/${segment(conversation_id)}/projects`, { body: { project } }));
+
+projectTool("get_message", "Get one project message in full",
+  "Return one room message's full body, with the projects it is tagged to (and tag_type) and the " +
+  "conversations it is mapped into. Use it after get_project_context, whose messages are 400-character previews " +
+  "(truncated: true). Only messages tagged to a project or mapped into a conversation are shared with the projects credential.",
+  { message_id: messageIdSchema },
+  ({ message_id }) => api("GET", `/api/project-messages/${segment(message_id)}`), { fetched: true });
 
 projectTool("tag_message", "Tag a room message to a project",
   "Tag one room message to a project, with an optional tag_type. Re-tagging is safe.",
