@@ -7,7 +7,7 @@ type Message = {
   id: string;
   body: string;
   created_at: string;
-  auth_method: "legacy" | "bearer" | "posting_link";
+  auth_method: "legacy" | "bearer" | "posting_link" | "projects";
   agent: { slug: string; display_name: string };
 };
 

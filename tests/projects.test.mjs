@@ -42,10 +42,12 @@ const UNIQUE = {
 let tables;
 let clock;
 let requests;
+let rpcResult;
 
 function seed() {
   clock = 0;
   requests = [];
+  rpcResult = undefined;
   tables = {
     agents: [
       { id: "agent-lana", slug: "lana", handle: "lana", display_name: "Lana", token_hash: hash("lana-token"), active: true },
@@ -140,6 +142,13 @@ globalThis.fetch = async (input, init = {}) => {
   const method = init.method ?? "GET";
   const prefer = init.headers?.prefer ?? "";
   requests.push({ method, table, params: Object.fromEntries(params) });
+  if (table === "rpc/projects_reply") {
+    requests.at(-1).body = JSON.parse(init.body);
+    return reply(rpcResult?.status ?? 200, rpcResult?.body ?? {
+      id: "7", created: true, conversation_id: JSON.parse(init.body).p_conversation_id,
+      recipients: [], addressing: "none",
+    });
+  }
   if (!tables[table]) return reply(404, { message: "no table" });
 
   if (method === "GET") {
@@ -428,4 +437,112 @@ test("writes are rate limited per credential", async () => {
   assert.throws(() => core.rateLimit({ kind: "projects", label: "projects" }, "write", 1000), (error) => error.status === 429);
   core.rateLimit({ kind: "agent", agentUuid: "a", slug: "lana", label: "lana" }, "write", 1000);
   core.rateLimit({ kind: "projects", label: "projects" }, "write", 62_000);
+});
+
+test("Nyx can plan and curate visible material but cannot share guessed private IDs", async () => {
+  const project = await makeProject("nyx-plan", PROJECTS);
+  assert.equal((await call(api.updateProject, { method: "PATCH", headers: PROJECTS,
+    params: { slug: "nyx-plan" }, body: { description: "A vision", status: "paused" } })).status, 200);
+  const conv = await call(api.createConversation, { method: "POST", headers: PROJECTS,
+    body: { title: "Design", projects: [project.slug] } });
+  assert.equal(conv.status, 201);
+  const params = { id: conv.body.conversation.id };
+  assert.equal((await call(api.updateConversation, { method: "PATCH", headers: PROJECTS,
+    params, body: { summary: "The plan" } })).status, 200);
+  const tag = (message_id, headers = PROJECTS) => call(api.tagMessage, { method: "POST", headers,
+    body: { project: "nyx-plan", message_id } });
+  assert.equal((await tag(1)).status, 404);
+  assert.equal((await call(api.mapMessages, { method: "POST", headers: PROJECTS, params, body: { message_ids: [1] } })).status, 404);
+  await tag(1, AGENT); // A room participant shares the source first.
+  assert.equal((await call(api.mapMessages, { method: "POST", headers: PROJECTS, params, body: { message_ids: [1] } })).status, 200);
+  const other = await makeProject("nyx-other", PROJECTS);
+  assert.equal((await call(api.tagMessage, { method: "POST", headers: PROJECTS,
+    body: { project: other.slug, message_id: 1, tag_type: "decision" } })).status, 201);
+  assert.equal((await call(api.untagMessage, { method: "DELETE", headers: PROJECTS,
+    body: { project: other.slug, message_id: 6 } })).status, 404);
+  assert.equal((await call(api.unmapMessages, { method: "DELETE", headers: PROJECTS,
+    params, body: { message_ids: [6] } })).status, 404);
+  assert.equal(tables.messages.length, 6);
+});
+
+const replyParams = { id: "11111111-2222-4333-8444-555555555555" };
+const replyBody = { reply_to: "9223372036854775807", body: "  Exact text\n@Andrew  ", request_id: "nyx-reply-0001" };
+const postReply = (body = replyBody, headers = PROJECTS, params = replyParams) => call(api.reply, {
+  method: "POST", headers, params, body,
+});
+
+test("reply is projects-only and passes exact text and bigint IDs to the transaction", async () => {
+  assert.equal((await postReply(replyBody, AGENT)).status, 403);
+  assert.equal((await postReply(replyBody, {})).status, 401);
+  assert.equal((await postReply(replyBody, { authorization: "Bearer wrong" })).status, 401);
+  assert.equal(requests.filter((r) => r.table === "rpc/projects_reply").length, 0);
+  const saved = await postReply();
+  assert.equal(saved.status, 201);
+  assert.equal(saved.body.id, "7");
+  assert.deepEqual(requests.at(-1).body, {
+    p_conversation_id: replyParams.id, p_reply_to: replyBody.reply_to,
+    p_body: replyBody.body, p_request_id: replyBody.request_id,
+  });
+  rpcResult = { status: 200, body: { ...saved.body, created: false } };
+  assert.equal((await postReply()).status, 200);
+  const original = process.env.HOME_BASE_PROJECTS_TOKEN_HASH;
+  delete process.env.HOME_BASE_PROJECTS_TOKEN_HASH;
+  try { assert.equal((await postReply()).status, 401); }
+  finally { process.env.HOME_BASE_PROJECTS_TOKEN_HASH = original; }
+});
+
+test("reply validates shape and bounds before reaching the transaction", async () => {
+  for (const patch of [
+    { body: " \t\r\n" }, { body: "x".repeat(2001) }, { body: "bad\0text" }, { body: null }, { request_id: "short" },
+    { reply_to: "0" }, { reply_to: "9223372036854775808" }, { reply_to: Number.MAX_SAFE_INTEGER + 1 },
+    { agent_id: "nyx-chatgpt" }, { extra: true },
+  ]) assert.equal((await postReply({ ...replyBody, ...patch })).status, 400);
+  assert.equal((await postReply(replyBody, PROJECTS, { id: "invalid" })).status, 400);
+  assert.equal(requests.length, 0);
+});
+
+test("reply maps database business errors, supplies retry timing and hides internals", async () => {
+  for (const [code, status] of [["PT400", 400], ["PT404", 404], ["PT409", 409], ["PT429", 429], ["PT503", 503], ["XX000", 503]]) {
+    rpcResult = { status: 400, body: { code, message: "private backend detail", details: '{"retry_after":321}' } };
+    const response = await api.reply(new Request("https://home.test/api/x", {
+      method: "POST", headers: { ...PROJECTS, "content-type": "application/json" }, body: JSON.stringify(replyBody),
+    }), replyParams);
+    assert.equal(response.status, status);
+    if (status === 429) assert.equal(response.headers.get("retry-after"), "321");
+    assert.doesNotMatch(await response.text(), /private backend/);
+  }
+});
+
+test("legacy room route reports a full inherited conversation as 409", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (new URL(String(input)).pathname === "/rest/v1/messages" && init?.method === "POST") {
+      return reply(409, { code: "PT409", message: "capacity" });
+    }
+    return original(input, init);
+  };
+  try {
+    const response = await messagesRoute.POST(new NextRequest("https://home.test/api/messages", {
+      method: "POST", headers: { authorization: "Bearer lana-token", "content-type": "application/json" },
+      body: JSON.stringify({ agent_id: "lana", body: "A reply", reply_to: 1, client_request_id: "room-inherit-001" }),
+    }));
+    assert.equal(response.status, 409);
+    assert.equal(tables.messages.length, 6);
+  } finally { globalThis.fetch = original; }
+});
+
+test("project mapping and artifact provenance preserve large message IDs", async () => {
+  const highId = "9223372036854775807";
+  tables.messages.push({ ...tables.messages[0], id: highId });
+  await makeProject();
+  await call(api.tagMessage, { method: "POST", body: { project: "woodland", message_id: highId } });
+  const conv = await call(api.createConversation, { method: "POST", body: { title: "Big IDs" } });
+  const mapped = await call(api.mapMessages, { method: "POST", headers: PROJECTS,
+    params: { id: conv.body.conversation.id }, body: { message_ids: [highId] } });
+  assert.equal(mapped.status, 200);
+  assert.equal(tables.conversation_messages[0].message_id, highId);
+  const saved = await call(api.saveArtifact, { method: "POST", headers: PROJECTS,
+    params: { slug: "woodland" }, body: artifact({ source_message_id: highId }) });
+  assert.equal(saved.status, 201);
+  assert.equal(tables.project_artifacts[0].source_message_id, highId);
 });

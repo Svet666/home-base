@@ -32,6 +32,7 @@ const MESSAGE_FIELDS = "id,delivery_order,body,created_at,reply_to,agent:agents(
 const ARTIFACT_META = "id,project_id,conversation_id,source_message_id,title,kind,format,size_bytes,body_sha256,supersedes_id,request_id,created_by,created_at";
 
 const inList = (values: string[]) => `in.(${values.join(",")})`;
+const databaseMessageId = (value: string) => Number.isSafeInteger(Number(value)) ? Number(value) : value;
 
 function route(kind: "read" | "write", run: (request: Request, params: Params, caller: Caller, d: Db, body: Record<string, unknown>) => Promise<Response>): Handler {
   return (request, params) => respond(async () => {
@@ -242,10 +243,11 @@ export const tagMessage = route("write", async (_request, _params, caller, d, bo
 });
 
 /** Removes the tag only. The room message itself is untouched. */
-export const untagMessage = route("write", async (_request, _params, _caller, d, body) => {
+export const untagMessage = route("write", async (_request, _params, caller, d, body) => {
   onlyFields(body, ["project", "message_id"]);
   const project = await projectBySlug(d, body.project);
   const id = messageId(body.message_id);
+  if (caller.kind === "projects") await requireMessages(d, caller, [id]);
   const result = await rest(d, `message_projects?project_id=eq.${project.id}&message_id=eq.${id}`, {
     method: "DELETE", prefer: "return=representation",
   });
@@ -388,7 +390,7 @@ export const mapMessages = route("write", async (_request, params, caller, d, bo
   if (added.length) {
     const result = await rest(d, "conversation_messages?on_conflict=conversation_id,message_id", {
       method: "POST", prefer: "resolution=ignore-duplicates,return=minimal",
-      body: added.map((id) => ({ conversation_id: conversation.id, message_id: Number(id), position, added_by: caller.label })),
+      body: added.map((id) => ({ conversation_id: conversation.id, message_id: databaseMessageId(id), position, added_by: caller.label })),
     });
     if (result.status === 409) throw new HttpError(409, "That position is already used in this conversation.");
     if (!result.ok) throw new HttpError(503, "The messages could not be mapped.");
@@ -397,10 +399,11 @@ export const mapMessages = route("write", async (_request, params, caller, d, bo
 });
 
 /** Removes mappings only. The room messages are untouched. */
-export const unmapMessages = route("write", async (_request, params, _caller, d, body) => {
+export const unmapMessages = route("write", async (_request, params, caller, d, body) => {
   onlyFields(body, ["message_ids", "message_id"]);
   const conversation = await conversationById(d, params.id, "conversation ID");
   const ids = messageIds(body);
+  if (caller.kind === "projects") await requireMessages(d, caller, ids);
   const result = await rest(d, `conversation_messages?conversation_id=eq.${conversation.id}&message_id=${inList(ids)}`, {
     method: "DELETE", prefer: "return=representation",
   });
@@ -431,6 +434,45 @@ export const unlinkConversationProject = route("write", async (_request, params,
   });
   if (!result.ok) throw new HttpError(503, "The conversation could not be unlinked.");
   return json({ removed: Array.isArray(result.data) && result.data.length > 0 });
+});
+
+// ---------- connector replies ----------
+
+/** Database transaction owns identity, visibility, quota, idempotency and mapping. */
+export const reply = route("write", async (_request, params, caller, d, body) => {
+  if (caller.kind !== "projects") throw new HttpError(403, "This route requires the projects credential.");
+  // Unlike legacy project writes, this route also rejects agent_id explicitly.
+  const unknown = Object.keys(body).find((key) => !["reply_to", "body", "request_id"].includes(key));
+  if (unknown) throw new HttpError(400, `Unknown field: ${unknown}.`);
+  const id = uuid(params.id, "conversation ID");
+  const parent = messageId(body.reply_to, "reply_to");
+  if (typeof body.body !== "string" || !body.body.trim() || body.body.length > 2000 || body.body.includes("\0")) {
+    throw new HttpError(400, "body must be nonblank text of at most 2,000 characters.");
+  }
+  if (typeof body.request_id !== "string" || !/^[A-Za-z0-9._:-]{8,100}$/.test(body.request_id)) {
+    throw new HttpError(400, "request_id must be 8-100 characters of letters, digits, . _ : or -.");
+  }
+  const result = await rest(d, "rpc/projects_reply", { method: "POST", body: {
+    p_conversation_id: id, p_reply_to: parent, p_body: body.body, p_request_id: body.request_id,
+  } });
+  if (!result.ok) {
+    const messages: Record<string, [number, string]> = {
+      PT400: [400, "Invalid reply request."],
+      PT404: [404, "Message not found in this conversation."],
+      PT409: [409, "Reply conflicts with an existing request or a full conversation."],
+      PT429: [429, "Nyx has reached her reply allowance."],
+      PT503: [503, "Nyx is unavailable."],
+    };
+    const [status, message] = messages[result.data?.code] ?? [503, "Home Base could not save the reply."];
+    const response = json({ error: message }, status);
+    if (status === 429) {
+      let seconds = 60;
+      try { seconds = JSON.parse(result.data.details).retry_after; } catch { /* default */ }
+      response.headers.set("retry-after", String(Number.isInteger(seconds) && seconds > 0 ? seconds : 60));
+    }
+    return response;
+  }
+  return json(result.data, result.data.created ? 201 : 200);
 });
 
 // ---------- artifacts ----------
@@ -522,7 +564,7 @@ export const saveArtifact = route("write", async (_request, params, caller, d, b
   }
 
   const row = {
-    project_id: project.id, conversation_id: conversationId, source_message_id: source === null ? null : Number(source),
+    project_id: project.id, conversation_id: conversationId, source_message_id: source === null ? null : databaseMessageId(source),
     title, kind, format, body: content, body_sha256: sha256(content), size_bytes: Buffer.byteLength(content, "utf8"),
     supersedes_id: supersedes, request_id: requestId, request_hash: requestHash, created_by: caller.label,
   };

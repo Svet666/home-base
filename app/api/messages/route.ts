@@ -179,6 +179,12 @@ export async function POST(request: NextRequest) {
         recipients: addressed.recipients, addressing: addressed.addressing,
       }, { status: 201 });
     }
+    // Mapping inheritance can reject a full conversation. PostgREST custom SQL
+    // states use PT409; preserve that failure instead of treating it as a retry.
+    if (!insertResponse.ok) {
+      const error = await insertResponse.json().catch(() => ({}));
+      if (error.code === "PT409") return NextResponse.json({ error: "A conversation holds at most 500 messages." }, { status: 409 });
+    }
     if (insertResponse.status !== 409) throw new Error("The message could not be saved.");
 
     const existingResponse = await fetch(`${url}/rest/v1/messages?${lookup}`, { headers, cache: "no-store" });
