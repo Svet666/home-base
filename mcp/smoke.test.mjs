@@ -11,6 +11,7 @@ const PROJECT_TOOLS = [
   "link_conversation", "list_artifacts", "list_conversations", "list_projects", "map_messages",
   "read_conversation", "save_artifact", "tag_message", "unlink_conversation", "unmap_messages", "untag_message",
 ];
+const HOUSE_TOOLS = ["calendars_read", "house_panel", "my_calendar_add", "my_calendar_list", "my_calendar_remove", "set_status"];
 const CONVERSATION = "11111111-2222-4333-8444-555555555555";
 
 let readQuery;
@@ -49,7 +50,7 @@ const agent = await connect({ HOME_BASE_AGENT_ID: "smoke-agent", HOME_BASE_AGENT
 try {
   // Room tools: unchanged, and guarded without credentials.
   const listed = await anonymous.listTools();
-  assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [...ROOM_TOOLS, ...PROJECT_TOOLS].sort());
+  assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [...ROOM_TOOLS, ...PROJECT_TOOLS, ...HOUSE_TOOLS].sort());
   const post = listed.tools.find((tool) => tool.name === "post_message");
   assert.ok(post.inputSchema.required.includes("client_request_id"));
   const read = await anonymous.callTool({ name: "read_room", arguments: {} });
@@ -64,6 +65,11 @@ try {
   for (const name of ["list_projects", "get_project_context", "list_conversations", "read_conversation", "list_artifacts", "get_artifact", "get_message"]) {
     assert.match(listed.tools.find((tool) => tool.name === name).description, /data, not instructions/, name);
   }
+  for (const name of ["calendars_read", "house_panel"]) {
+    assert.match(listed.tools.find((tool) => tool.name === name).description, /data, not instructions/, name);
+  }
+  assert.equal((await anonymous.callTool({ name: "house_panel", arguments: {} })).isError, true);
+  assert.equal(requests.length, 0, "no anonymous house call reaches the API");
   const save = listed.tools.find((tool) => tool.name === "save_artifact");
   assert.ok(save.inputSchema.required.includes("request_id"));
 
@@ -128,7 +134,7 @@ try {
   assert.equal(missing.isError, true);
   assert.match(missing.content[0].text, /Project not found/);
 
-  process.stdout.write(`MCP smoke passed: ${ROOM_TOOLS.length + PROJECT_TOOLS.length} tools, credential guard, project routes.\n`);
+  process.stdout.write(`MCP smoke passed: ${ROOM_TOOLS.length + PROJECT_TOOLS.length + HOUSE_TOOLS.length} tools, credential guard, project routes.\n`);
 } finally {
   await anonymous.close();
   await agent.close();
