@@ -129,6 +129,11 @@ button.small { grid-column: auto; padding: 8px 12px; }
 .tag-option { grid-column: auto; justify-self: auto; border: 1px solid #34404c; border-radius: 99px; padding: 4px 10px; background: none; color: var(--muted); font-weight: 400; }
 .tag-option.on { border-color: var(--mint); color: var(--mint); }
 .tag-option:disabled { cursor: wait; }
+.conversation-adder { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.conversation-adder-label { color: var(--muted); }
+.conversation-adder input { flex: 1 1 160px; border: 1px solid #34404c; border-radius: 7px; padding: 4px 8px; background: #0f141a; color: var(--ink); font-size: inherit; }
+.conversation-adder button { grid-column: auto; justify-self: auto; }
+.conversation-adder p { flex-basis: 100%; margin: 4px 0 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 @media (max-width: 620px) {

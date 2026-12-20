@@ -322,6 +322,7 @@ export function TagPicker({ identity, messageId, onChanged, onClose }: {
 }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [tagged, setTagged] = useState<Map<string, string | null>>(new Map());
+  const [mapped, setMapped] = useState<Set<string>>(new Set());
   const [tagType, setTagType] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -332,10 +333,12 @@ export function TagPicker({ identity, messageId, onChanged, onClose }: {
       try {
         const [list, current] = await Promise.all([
           api<{ projects: Project[] }>(identity, "/api/projects?status=active&limit=100"),
-          api<{ projects: { slug: string; tag_type: string | null }[] }>(identity, `/api/project-messages/${encodeURIComponent(messageId)}`),
+          api<{ projects: { slug: string; tag_type: string | null }[]; conversations: { conversation_id: string }[] }>(
+            identity, `/api/project-messages/${encodeURIComponent(messageId)}`),
         ]);
         if (!live) return;
         setProjects(list.projects);
+        setMapped(new Set(current.conversations.map((row) => String(row.conversation_id))));
         setTagged(new Map(current.projects.filter((project) => project.slug).map((project) => [project.slug, project.tag_type])));
       } catch (caught) {
         if (live) setError(errorText(caught, "Could not load projects."));
@@ -403,6 +406,124 @@ export function TagPicker({ identity, messageId, onChanged, onClose }: {
           );
         })}
       </div>
+      {projects && shown.length > 0 && (
+        <ConversationAdder
+          identity={identity}
+          messageId={messageId}
+          projects={shown}
+          preferred={[...tagged.keys()][0] ?? null}
+          mapped={mapped}
+          onMapped={(id) => { setMapped((current) => new Set(current).add(id)); onChanged(); }}
+        />
+      )}
     </div>
+  );
+}
+
+// Add the message to a named conversation of a project (an existing one or a new one),
+// so whoever reads the project gets the full text in conversation order.
+const NEW_CONVERSATION = "__new__";
+
+function ConversationAdder({ identity, messageId, projects, preferred, mapped, onMapped }: {
+  identity: Identity;
+  messageId: string;
+  projects: Project[];
+  preferred: string | null;
+  mapped: Set<string>;
+  onMapped: (conversationId: string) => void;
+}) {
+  const [slug, setSlug] = useState(preferred ?? projects[0]?.slug ?? "");
+  const [conversations, setConversations] = useState<Conversation[] | null>(null);
+  const [choice, setChoice] = useState(NEW_CONVERSATION);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!slug) return;
+    let live = true;
+    setConversations(null);
+    setError("");
+    (async () => {
+      try {
+        const query = new URLSearchParams({ project: slug, status: "open", limit: "100" });
+        const data = await api<{ conversations: Conversation[] }>(identity, `/api/conversations?${query}`);
+        if (!live) return;
+        setConversations(data.conversations);
+        setChoice(data.conversations[0]?.id ?? NEW_CONVERSATION);
+      } catch (caught) {
+        if (live) setError(errorText(caught, "Could not load conversations."));
+      }
+    })();
+    return () => { live = false; };
+  }, [identity, slug]);
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!slug || busy) return;
+    const newTitle = title.trim();
+    if (choice === NEW_CONVERSATION && !newTitle) { setError("Give the new conversation a title."); return; }
+    setBusy(true);
+    setError("");
+    setNote("");
+    try {
+      let conversation = conversations?.find((item) => item.id === choice) ?? null;
+      if (choice === NEW_CONVERSATION) {
+        const created = await api<{ conversation: Conversation }>(identity, "/api/conversations", {
+          method: "POST", body: { title: newTitle, projects: [slug] },
+        });
+        conversation = created.conversation;
+        setConversations((current) => [created.conversation, ...(current ?? [])]);
+        setChoice(created.conversation.id);
+        setTitle("");
+      }
+      if (!conversation) throw new Error("Pick a conversation.");
+      const result = await api<{ added: string[] }>(identity, `/api/conversations/${encodeURIComponent(conversation.id)}/messages`, {
+        method: "POST", body: { message_ids: [messageId] },
+      });
+      setNote(result.added.length ? `Added to “${conversation.title}”.` : `Already in “${conversation.title}”.`);
+      onMapped(conversation.id);
+    } catch (caught) {
+      setError(errorText(caught, "Could not add the message to the conversation."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="conversation-adder" onSubmit={add} aria-label="Add to a conversation">
+      <span className="conversation-adder-label">Add to conversation</span>
+      <label>
+        <span className="sr-only">Project</span>
+        <select value={slug} onChange={(event) => setSlug(event.target.value)} disabled={busy}>
+          {projects.map((project) => <option key={project.slug} value={project.slug}>{project.slug}</option>)}
+        </select>
+      </label>
+      <label>
+        <span className="sr-only">Conversation</span>
+        <select value={choice} onChange={(event) => setChoice(event.target.value)} disabled={busy || conversations === null}>
+          {(conversations ?? []).map((conversation) => (
+            <option key={conversation.id} value={conversation.id}>
+              {mapped.has(conversation.id) ? "✓ " : ""}{conversation.title}
+            </option>
+          ))}
+          <option value={NEW_CONVERSATION}>+ new conversation…</option>
+        </select>
+      </label>
+      {choice === NEW_CONVERSATION && (
+        <input
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="New conversation title"
+          maxLength={200}
+          aria-label="New conversation title"
+          disabled={busy}
+        />
+      )}
+      <button type="submit" className="link" disabled={busy || conversations === null}>{busy ? "adding…" : "add"}</button>
+      {note && <p className="projects-empty" role="status">{note}</p>}
+      {error && <p className="projects-error" role="alert">{error}</p>}
+    </form>
   );
 }
