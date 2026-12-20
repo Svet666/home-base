@@ -7,10 +7,11 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/addressing.test.mjs tests/poller.test.mjs tests/launch.test.mjs tests/projects.test.mjs",
+    "test": "node --experimental-strip-types --test tests/addressing.test.mjs tests/poller.test.mjs tests/launch.test.mjs tests/projects.test.mjs tests/house.test.mjs",
     "test:api": "node tests/api.integration.mjs",
-    "test:mcp": "node mcp/smoke.test.mjs && node mcp/projects-smoke.test.mjs",
-    "test:postgres": "node --test tests/projects-replies.postgres.mjs"
+    "test:mcp": "node mcp/smoke.test.mjs && node mcp/projects-smoke.test.mjs && node mcp/house.test.mjs",
+    "test:postgres": "node --test --test-concurrency=1 tests/projects-replies.postgres.mjs tests/house.postgres.mjs",
+    "test:house-postgres": "node --test tests/house.postgres.mjs"
   },
   "dependencies": {
     "next": "^15.5.2",
