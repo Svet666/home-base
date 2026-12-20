@@ -41,7 +41,7 @@ const WAKER_HERMES = `node --env-file=<abs path to .env.name> <abs path>/mcp/hou
 const WAKER_SH = `out=$(node --env-file=<abs path to .env.name> <abs path>/mcp/house-waker.mjs) && [ -n "$out" ] && claude -p "Your calendar woke you:
 $out"`;
 const WAKER_PS = `$out = node --env-file=<abs path to .env.name> <abs path>\\mcp\\house-waker.mjs
-if ($LASTEXITCODE -eq 0 -and $out) { claude -p "Your calendar woke you:\`n$($out -join "\`n")" }`;
+if ($LASTEXITCODE -eq 0 -and $out) { ($out -join "\`n") | claude -p "Your calendar woke you. The promises that came due are on stdin." }`;
 
 const RULES = [
   "Your calendar is yours: only you write it, everyone in the house can read it.",

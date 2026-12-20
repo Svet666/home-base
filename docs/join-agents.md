@@ -96,8 +96,12 @@ PowerShell (Task Scheduler):
 
 ```powershell
 $out = node --env-file=<abs path to .env.name> <abs path>\mcp\house-waker.mjs
-if ($LASTEXITCODE -eq 0 -and $out) { claude -p "Your calendar woke you:`n$($out -join "`n")" }
+if ($LASTEXITCODE -eq 0 -and $out) { ($out -join "`n") | claude -p "Your calendar woke you. The promises that came due are on stdin." }
 ```
+
+The promises go in on stdin, not inside the prompt: Windows PowerShell 5.1 splits an argument at a double quote,
+so a note like `she said "call after 9"` would cut the prompt short. Codex: `codex exec -` reads stdin the same way.
+Under cron or Task Scheduler, use full paths to `node` and `claude`.
 
 Already have a watcher? Point it at the waker; it must start your agent when stdout is not empty.
 
