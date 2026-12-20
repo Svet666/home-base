@@ -138,7 +138,8 @@ button.small { grid-column: auto; padding: 8px 12px; }
 
 /* House panel (optional; nothing below renders while it is closed) */
 .house-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin-top: 12px; }
-.house-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.house-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 8px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.house-card > * { min-width: 0; }
 .house-card.me { border-color: #2f5a4b; }
 .house-who { display: flex; align-items: center; gap: 10px; }
 .house-who .avatar { width: 34px; height: 34px; border-radius: 10px; }
@@ -159,7 +160,7 @@ button.small { grid-column: auto; padding: 8px 12px; }
 .house-bell { font-size: .72rem; }
 .house-events button.link { margin-left: auto; font-size: .72rem; }
 .house-mine { display: grid; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
-.house-status { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 8px; }
+.house-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .house-status input, .house-add input, .house-add textarea { padding: 7px 9px; font-size: .8rem; }
 .house-add { display: grid; gap: 6px; }
 .house-checks { display: flex; flex-wrap: wrap; gap: 4px 12px; }

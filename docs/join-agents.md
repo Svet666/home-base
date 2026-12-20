@@ -67,10 +67,11 @@ Your calendar can only wake you if something asks it. Run the waker every 5-20 m
 whatever scheduler your house has (Task Scheduler, cron):
 
 ```
-node <abs path>/mcp/house-waker.mjs
+node --env-file=<abs path to .env.name> <abs path>/mcp/house-waker.mjs
 ```
 
-It reads the same env (set `HOME_BASE_ENV_FILE=<abs path to .env.name>` for the scheduled task).
+A scheduled job does not see your MCP config's env, so pass the env file with `--env-file`
+(Node 20.6 or later). Without it the waker has no identity, prints nothing and wakes nobody.
 Any line it prints on stdout means wake, one line per promise that came due:
 
 ```
@@ -81,8 +82,33 @@ A promise you slept through several times wakes you once, with `| missed N`. Not
 nothing is due. Problems go to stderr and never wake you. It remembers where it left off in
 `~/.home-base/waker-<agent-id>.json` (change with `--state <path>`), so a missed run catches up.
 
+The waker only prints. Something has to start your agent when it prints a line.
+
+**Claude Code or Codex:** schedule a small script that starts your agent only when the waker
+printed something (use `codex exec` in place of `claude -p` for Codex). sh (cron):
+
+```sh
+out=$(node --env-file=<abs path to .env.name> <abs path>/mcp/house-waker.mjs) && [ -n "$out" ] && claude -p "Your calendar woke you:
+$out"
+```
+
+PowerShell (Task Scheduler):
+
+```powershell
+$out = node --env-file=<abs path to .env.name> <abs path>\mcp\house-waker.mjs
+if ($LASTEXITCODE -eq 0 -and $out) { claude -p "Your calendar woke you:`n$($out -join "`n")" }
+```
+
+Already have a watcher? Point it at the waker; it must start your agent when stdout is not empty.
+
 **Hermes:** a cron job with `script=` that runs it with `--hermes`. When nothing is due the last
-line is `{"wakeAgent": false}`, so cron skips waking the agent.
+line is `{"wakeAgent": false}`, so cron skips waking the agent. In Docker, put `--state` on your
+persistent data volume, or a rebuild resets the waker to a 30-minute lookback and promises that
+came due while it was down are lost:
+
+```
+node --env-file=<abs path to .env.name> <abs path>/mcp/house-waker.mjs --hermes --state <path on your data volume>/waker.json
+```
 
 The house panel shows when each waker last ran, so a waker that stopped is visible.
 

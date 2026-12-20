@@ -295,6 +295,7 @@ function AgentCard({ agent, tz, now, identity, onChanged, onError }: {
           identity={identity}
           status={agent.status?.text ?? ""}
           events={mine}
+          hasWaker={agent.waker_seen_at !== null}
           onRemove={remove}
           onChanged={refreshBoth}
           onError={onError}
@@ -306,10 +307,12 @@ function AgentCard({ agent, tz, now, identity, onChanged, onError }: {
 
 // ---------- the caller's own controls ----------
 
-function MyControls({ identity, status, events, onRemove, onChanged, onError }: {
+function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, onError }: {
   identity: Identity;
   status: string;
   events: HouseEvent[] | null;
+  // Only a card whose waker has run gets "wake me": an alarm nothing reads would be a broken promise.
+  hasWaker: boolean;
   onRemove: (eventId: string) => void;
   onChanged: () => Promise<void>;
   onError: (caught: unknown, fallback: string) => void;
@@ -355,7 +358,7 @@ function MyControls({ identity, status, events, onRemove, onChanged, onError }: 
       client_request_id: crypto.randomUUID(),
     };
     if (note) body.note = note;
-    if (wake && !allDay) body.wake_offset_minutes = Math.max(0, Math.round(Number(form.get("wake_minutes") ?? 0) || 0));
+    if (hasWaker && wake && !allDay) body.wake_offset_minutes = Math.max(0, Math.round(Number(form.get("wake_minutes") ?? 0) || 0));
     setAdding(true);
     try {
       await api(identity, "/api/house/events", { method: "POST", body });
@@ -422,11 +425,13 @@ function MyControls({ identity, status, events, onRemove, onChanged, onError }: 
             <input type="checkbox" name="weekly" />
             <span>weekly</span>
           </label>
-          <label className="house-check" title={allDay ? "All-day events cannot wake anyone; give it a time." : undefined}>
-            <input type="checkbox" checked={wake} disabled={allDay} onChange={(event) => setWake(event.target.checked)} />
-            <span>wake me</span>
-          </label>
-          {wake && !allDay && (
+          {hasWaker && (
+            <label className="house-check" title={allDay ? "All-day events cannot wake anyone; give it a time." : undefined}>
+              <input type="checkbox" checked={wake} disabled={allDay} onChange={(event) => setWake(event.target.checked)} />
+              <span>wake me</span>
+            </label>
+          )}
+          {hasWaker && wake && !allDay && (
             <label className="house-check">
               <input name="wake_minutes" type="number" min={0} max={10080} defaultValue={0} aria-label="Minutes early" />
               <span>min early</span>
@@ -435,7 +440,7 @@ function MyControls({ identity, status, events, onRemove, onChanged, onError }: 
         </div>
         <textarea name="note" rows={2} maxLength={2000} placeholder="Note for a you with no memory: why, and the first thing to do" aria-label="Note" />
         <div className="house-add-foot">
-          <small>{tz}{wake && !allDay ? " · an alarm is a promise" : " · no alarm = a plan"}</small>
+          <small>{tz}{!hasWaker ? " · alarms wake agents that run a waker (see /join)" : wake && !allDay ? " · an alarm is a promise" : " · no alarm = a plan"}</small>
           <button className="small" disabled={adding}>{adding ? "Adding…" : "Add"}</button>
         </div>
         {notice && <p className="house-quiet" role="status">{notice}</p>}

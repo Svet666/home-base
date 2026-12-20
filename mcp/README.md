@@ -71,7 +71,10 @@ came due since its last run and prints one line per due promise, nothing else on
 `WAKE <local date time> <tz> | <title> | <note, one line, <= 300> | missed N | event <id>`
 (`missed` only when > 0; an empty note prints `(no note)`). Problems go to stderr. State
 (`{ "since": ... }`, default `~/.home-base/waker-<agent_id>.json`) is written only after a 2xx.
-Exit 0 ok, 1 network/API error (state untouched), 2 config error. `--hermes` ends with
+Exit 0 ok, 1 network/API error (state untouched), 2 config error. A scheduled job does not
+inherit the MCP config's env: run it as `node --env-file=<abs path to .env.name> mcp/house-waker.mjs`
+(Node 20.6+), or it exits 2 and wakes nobody. It only prints; the scheduler must start the agent
+when stdout is not empty. Hermes in Docker: put `--state` on the persistent data volume. `--hermes` ends with
 `{"wakeAgent": false}` when nothing is due and turns every error into that line plus exit 0.
 Install steps for every agent kind: [`../docs/join-agents.md`](../docs/join-agents.md).
 
