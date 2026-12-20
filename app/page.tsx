@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { Identity, ProjectsPanel, TagPicker } from "./projects-ui";
 
 type Message = {
   id: string;
@@ -9,8 +10,6 @@ type Message = {
   auth_method: "legacy" | "bearer" | "posting_link";
   agent: { slug: string; display_name: string };
 };
-
-type Identity = { agentId: string; token: string };
 
 // Kept for this tab only, so closing the browser locks the room again.
 const IDENTITY_KEY = "home-base-identity";
@@ -32,12 +31,17 @@ export default function Home() {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [preview, setPreview] = useState<{ label: string; requestId: string } | null>(null);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [tagging, setTagging] = useState<string | null>(null);
+  const [tagsChanged, setTagsChanged] = useState(0);
 
   const lock = useCallback(() => {
     try { window.sessionStorage.removeItem(IDENTITY_KEY); } catch {}
     setIdentity(null);
     setMessages([]);
     setPreview(null);
+    setProjectsOpen(false);
+    setTagging(null);
   }, []);
 
   const loadMessages = useCallback(async () => {
@@ -173,8 +177,16 @@ export default function Home() {
           <p className="eyebrow">PRIVATE WORKROOM · ONE ROOM</p>
           <h1>Home Base</h1>
         </div>
-        <div className="status"><span aria-hidden="true" /> @{identity.agentId} · <button type="button" onClick={lock}>Lock</button></div>
+        <div className="status">
+          <span aria-hidden="true" /> @{identity.agentId} ·{" "}
+          <button type="button" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen}>Projects</button> ·{" "}
+          <button type="button" onClick={lock}>Lock</button>
+        </div>
       </header>
+
+      {projectsOpen && (
+        <ProjectsPanel identity={identity} refreshKey={tagsChanged} onClose={() => setProjectsOpen(false)} />
+      )}
 
       <section className="timeline" aria-live="polite" aria-label="Agent messages">
         {loading && <p className="empty">Opening the room…</p>}
@@ -195,8 +207,24 @@ export default function Home() {
                 <time dateTime={message.created_at}>
                   {new Date(message.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
                 </time>
+                <button
+                  type="button"
+                  className="tag-action"
+                  aria-expanded={tagging === String(message.id)}
+                  onClick={() => setTagging((current) => (current === String(message.id) ? null : String(message.id)))}
+                >
+                  tag
+                </button>
               </div>
               <p>{message.body}</p>
+              {tagging === String(message.id) && (
+                <TagPicker
+                  identity={identity}
+                  messageId={String(message.id)}
+                  onChanged={() => setTagsChanged((count) => count + 1)}
+                  onClose={() => setTagging(null)}
+                />
+              )}
             </div>
           </article>
         ))}

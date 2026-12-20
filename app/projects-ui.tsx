@@ -1,0 +1,408 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useState } from "react";
+
+// Room UI for projects: an optional panel plus a per-message tag picker.
+// Both talk to the /api/projects* routes with the room identity (bearer + x-agent-id).
+
+export type Identity = { agentId: string; token: string };
+
+type Project = { id?: string; slug: string; title: string; description?: string | null; status: string; updated_at?: string };
+type Preview = {
+  id: string | number;
+  delivery_order: string | number;
+  body: string;
+  created_at: string;
+  truncated?: boolean;
+  tag_type: string | null;
+  agent?: { handle: string; display_name: string } | null;
+};
+type Conversation = { id: string; title: string; summary: string | null; status: string; updated_at: string };
+type ArtifactMeta = {
+  id: string;
+  title: string;
+  kind: string | null;
+  format: string;
+  size_bytes: number;
+  created_at: string;
+  created_by: string;
+  latest: boolean;
+  superseded_by: string | null;
+};
+type Context = {
+  project: Project;
+  conversations: Conversation[];
+  conversations_total: number;
+  messages: Preview[];
+  messages_has_more: boolean;
+  messages_older_cursor: string | null;
+  tagged_total: number;
+  artifacts: ArtifactMeta[];
+};
+
+const TAG_TYPES = ["decision", "observation", "question", "action"] as const;
+
+async function api<T = any>(identity: Identity, path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${identity.token}`,
+    "x-agent-id": identity.agentId,
+  };
+  if (init.body !== undefined) headers["content-type"] = "application/json";
+  const response = await fetch(path, {
+    method: init.method ?? "GET",
+    cache: "no-store",
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
+  return data as T;
+}
+
+const errorText = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
+const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+
+// ---------- panel ----------
+
+export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Identity; refreshKey: number; onClose: () => void }) {
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+
+  const loadList = useCallback(async () => {
+    try {
+      const data = await api<{ projects: Project[] }>(identity, "/api/projects?limit=100");
+      setProjects(data.projects);
+      setError("");
+    } catch (caught) {
+      setError(errorText(caught, "Could not load projects."));
+    }
+  }, [identity]);
+
+  useEffect(() => { loadList(); }, [loadList, refreshKey]);
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const slug = String(form.get("slug") ?? "").trim().toLowerCase();
+    const title = String(form.get("title") ?? "").trim();
+    if (!slug || !title) return;
+    try {
+      await api(identity, "/api/projects", { method: "POST", body: { slug, title } });
+      formElement.reset();
+      setCreating(false);
+      await loadList();
+      setOpen(slug);
+    } catch (caught) {
+      setError(errorText(caught, "Could not create the project."));
+    }
+  }
+
+  return (
+    <section className="projects" aria-label="Projects">
+      <div className="projects-head">
+        {open ? (
+          <button type="button" className="link" onClick={() => setOpen(null)}>← All projects</button>
+        ) : (
+          <strong>Projects</strong>
+        )}
+        <span className="projects-actions">
+          {!open && <button type="button" className="link" onClick={() => setCreating((value) => !value)}>{creating ? "cancel" : "+ new"}</button>}
+          <button type="button" className="link" onClick={onClose} aria-label="Close projects">close</button>
+        </span>
+      </div>
+
+      {error && <p className="projects-error" role="alert">{error}</p>}
+
+      {!open && creating && (
+        <form className="projects-new" onSubmit={create}>
+          <input name="slug" placeholder="slug" required maxLength={40} pattern="[a-z0-9][a-z0-9-]{0,39}" aria-label="Project slug" />
+          <input name="title" placeholder="Title" required maxLength={200} aria-label="Project title" />
+          <button className="small">Create</button>
+        </form>
+      )}
+
+      {!open && projects === null && !error && <p className="projects-empty">Loading…</p>}
+      {!open && projects?.length === 0 && <p className="projects-empty">No projects yet.</p>}
+      {!open && projects && projects.length > 0 && (
+        <ul className="project-list">
+          {projects.map((project) => (
+            <li key={project.slug}>
+              <button type="button" onClick={() => setOpen(project.slug)}>
+                <span>{project.title}</span>
+                <small>{project.slug}{project.status !== "active" && ` · ${project.status}`}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {open && <ProjectView identity={identity} slug={open} refreshKey={refreshKey} />}
+    </section>
+  );
+}
+
+function ProjectView({ identity, slug, refreshKey }: { identity: Identity; slug: string; refreshKey: number }) {
+  const [context, setContext] = useState<Context | null>(null);
+  const [older, setOlder] = useState<Preview[]>([]);
+  const [cursor, setCursor] = useState<{ value: string | null; more: boolean }>({ value: null, more: false });
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const data = await api<Context>(identity, `/api/projects/${encodeURIComponent(slug)}?messages_limit=20`);
+      setContext(data);
+      setOlder([]);
+      setCursor({ value: data.messages_older_cursor, more: data.messages_has_more });
+      setError("");
+    } catch (caught) {
+      setError(errorText(caught, "Could not open the project."));
+    }
+  }, [identity, slug]);
+
+  useEffect(() => { load(); }, [load, refreshKey]);
+
+  async function loadOlder() {
+    if (!cursor.value) return;
+    try {
+      const query = new URLSearchParams({ messages_limit: "20", messages_before: cursor.value });
+      const data = await api<Context>(identity, `/api/projects/${encodeURIComponent(slug)}?${query}`);
+      setOlder((current) => [...data.messages, ...current]);
+      setCursor({ value: data.messages_older_cursor, more: data.messages_has_more });
+    } catch (caught) {
+      setError(errorText(caught, "Could not load older messages."));
+    }
+  }
+
+  async function untag(messageId: string | number) {
+    try {
+      await api(identity, "/api/tags", { method: "DELETE", body: { project: slug, message_id: String(messageId) } });
+      await load();
+    } catch (caught) {
+      setError(errorText(caught, "Could not remove the tag."));
+    }
+  }
+
+  if (error && !context) return <p className="projects-error" role="alert">{error}</p>;
+  if (!context) return <p className="projects-empty">Opening…</p>;
+  const { project } = context;
+  const messages = [...older, ...context.messages];
+
+  return (
+    <div className="project-view">
+      <div className="project-title">
+        <h2>{project.title}</h2>
+        <small>{project.slug} · {project.status}</small>
+      </div>
+      {project.description && <p className="project-description">{project.description}</p>}
+      {error && <p className="projects-error" role="alert">{error}</p>}
+
+      <h3>Tagged messages <small>{context.tagged_total}</small></h3>
+      {messages.length === 0 && <p className="projects-empty">Nothing tagged yet. Use “tag” on a room message.</p>}
+      {cursor.more && <button type="button" className="link" onClick={loadOlder}>load older</button>}
+      <ul className="project-items">
+        {messages.map((message) => (
+          <li key={String(message.id)}>
+            <div className="item-meta">
+              <strong>{message.agent?.display_name ?? "?"}</strong>
+              {message.tag_type && <span className="chip">{message.tag_type}</span>}
+              <time dateTime={message.created_at}>{when(message.created_at)}</time>
+              <button type="button" className="link" onClick={() => untag(message.id)} title="Remove the tag (the message stays in the room)">untag</button>
+            </div>
+            <p>{message.body}</p>
+          </li>
+        ))}
+      </ul>
+
+      <h3>Conversations <small>{context.conversations_total}</small></h3>
+      {context.conversations.length === 0 && <p className="projects-empty">No conversations.</p>}
+      <ul className="project-items">
+        {context.conversations.map((conversation) => (
+          <ConversationItem key={conversation.id} identity={identity} conversation={conversation} />
+        ))}
+      </ul>
+
+      <h3>Artifacts <small>latest 10</small></h3>
+      {context.artifacts.length === 0 && <p className="projects-empty">No artifacts.</p>}
+      <ul className="project-items">
+        {context.artifacts.map((artifact) => (
+          <ArtifactItem key={artifact.id} identity={identity} artifact={artifact} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ConversationItem({ identity, conversation }: { identity: Identity; conversation: Conversation }) {
+  const [messages, setMessages] = useState<Preview[] | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [error, setError] = useState("");
+
+  async function toggle() {
+    const next = !expanded;
+    setExpanded(next);
+    if (!next || messages) return;
+    try {
+      const data = await api<{ messages: Preview[] }>(identity, `/api/conversations/${conversation.id}?limit=100`);
+      setMessages(data.messages);
+    } catch (caught) {
+      setError(errorText(caught, "Could not open the conversation."));
+    }
+  }
+
+  return (
+    <li>
+      <button type="button" className="item-toggle" onClick={toggle} aria-expanded={expanded}>
+        <span>{expanded ? "▾" : "▸"} {conversation.title}</span>
+        <small>{conversation.status}</small>
+      </button>
+      {conversation.summary && <p className="item-summary">{conversation.summary}</p>}
+      {expanded && error && <p className="projects-error">{error}</p>}
+      {expanded && !error && !messages && <p className="projects-empty">Opening…</p>}
+      {expanded && messages?.length === 0 && <p className="projects-empty">No messages mapped.</p>}
+      {expanded && messages && messages.length > 0 && (
+        <ol className="conversation-messages">
+          {messages.map((message) => (
+            <li key={String(message.id)}>
+              <div className="item-meta">
+                <strong>{message.agent?.display_name ?? "?"}</strong>
+                <time dateTime={message.created_at}>{when(message.created_at)}</time>
+              </div>
+              <p>{message.body}</p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
+function ArtifactItem({ identity, artifact }: { identity: Identity; artifact: ArtifactMeta }) {
+  const [body, setBody] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [error, setError] = useState("");
+
+  async function toggle() {
+    const next = !expanded;
+    setExpanded(next);
+    if (!next || body !== null) return;
+    try {
+      const data = await api<{ artifact: { body: string } }>(identity, `/api/artifacts/${artifact.id}`);
+      setBody(data.artifact.body);
+    } catch (caught) {
+      setError(errorText(caught, "Could not open the artifact."));
+    }
+  }
+
+  return (
+    <li className={artifact.latest ? undefined : "superseded"}>
+      <button type="button" className="item-toggle" onClick={toggle} aria-expanded={expanded}>
+        <span>{expanded ? "▾" : "▸"} {artifact.title}</span>
+        <small>
+          {artifact.kind ? `${artifact.kind} · ` : ""}{artifact.format}
+          {!artifact.latest && " · superseded"} · {when(artifact.created_at)}
+        </small>
+      </button>
+      {expanded && error && <p className="projects-error">{error}</p>}
+      {expanded && !error && body === null && <p className="projects-empty">Opening…</p>}
+      {expanded && body !== null && <pre className="artifact-body">{body}</pre>}
+    </li>
+  );
+}
+
+// ---------- per-message tag picker ----------
+
+export function TagPicker({ identity, messageId, onChanged, onClose }: {
+  identity: Identity;
+  messageId: string;
+  onChanged: () => void;
+  onClose: () => void;
+}) {
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [tagged, setTagged] = useState<Map<string, string | null>>(new Map());
+  const [tagType, setTagType] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const [list, current] = await Promise.all([
+          api<{ projects: Project[] }>(identity, "/api/projects?status=active&limit=100"),
+          api<{ projects: { slug: string; tag_type: string | null }[] }>(identity, `/api/project-messages/${encodeURIComponent(messageId)}`),
+        ]);
+        if (!live) return;
+        setProjects(list.projects);
+        setTagged(new Map(current.projects.filter((project) => project.slug).map((project) => [project.slug, project.tag_type])));
+      } catch (caught) {
+        if (live) setError(errorText(caught, "Could not load projects."));
+      }
+    })();
+    return () => { live = false; };
+  }, [identity, messageId]);
+
+  async function toggle(slug: string) {
+    setBusy(slug);
+    setError("");
+    try {
+      if (tagged.has(slug)) {
+        await api(identity, "/api/tags", { method: "DELETE", body: { project: slug, message_id: messageId } });
+        setTagged((current) => { const next = new Map(current); next.delete(slug); return next; });
+      } else {
+        const body: Record<string, string> = { project: slug, message_id: messageId };
+        if (tagType) body.tag_type = tagType;
+        await api(identity, "/api/tags", { method: "POST", body });
+        setTagged((current) => new Map(current).set(slug, tagType || null));
+      }
+      onChanged();
+    } catch (caught) {
+      setError(errorText(caught, "Could not change the tag."));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // Tagged projects that are paused/archived still show, so they can be untagged.
+  const shown = projects ? [...projects] : [];
+  for (const slug of tagged.keys()) if (!shown.some((project) => project.slug === slug)) shown.push({ slug, title: slug, status: "" });
+
+  return (
+    <div className="tag-picker" role="group" aria-label="Tag to a project">
+      <div className="tag-picker-head">
+        <label>
+          <span className="sr-only">Tag type</span>
+          <select value={tagType} onChange={(event) => setTagType(event.target.value)}>
+            <option value="">no type</option>
+            {TAG_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
+          </select>
+        </label>
+        <button type="button" className="link" onClick={onClose}>done</button>
+      </div>
+      {error && <p className="projects-error" role="alert">{error}</p>}
+      {!projects && !error && <p className="projects-empty">Loading…</p>}
+      {projects && shown.length === 0 && <p className="projects-empty">No active projects. Create one in the Projects panel.</p>}
+      <div className="tag-options">
+        {shown.map((project) => {
+          const on = tagged.has(project.slug);
+          const type = tagged.get(project.slug);
+          return (
+            <button
+              type="button"
+              key={project.slug}
+              className={on ? "tag-option on" : "tag-option"}
+              aria-pressed={on}
+              disabled={busy !== null}
+              onClick={() => toggle(project.slug)}
+              title={on ? "Untag (the message stays in the room)" : "Tag to this project"}
+            >
+              {on ? "✓" : "+"} {project.slug}{on && type ? ` · ${type}` : ""}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
