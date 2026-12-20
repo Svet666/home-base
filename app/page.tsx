@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
+import { HousePanel } from "./house-ui";
 import { Identity, ProjectsPanel, TagPicker } from "./projects-ui";
 
 type Message = {
@@ -32,6 +33,7 @@ export default function Home() {
   const [sending, setSending] = useState(false);
   const [preview, setPreview] = useState<{ label: string; requestId: string } | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [houseOpen, setHouseOpen] = useState(false);
   const [tagging, setTagging] = useState<string | null>(null);
   const [tagsChanged, setTagsChanged] = useState(0);
 
@@ -41,8 +43,14 @@ export default function Home() {
     setMessages([]);
     setPreview(null);
     setProjectsOpen(false);
+    setHouseOpen(false);
     setTagging(null);
   }, []);
+
+  const houseLocked = useCallback(() => {
+    lock();
+    setError("That agent ID and token do not match.");
+  }, [lock]);
 
   const loadMessages = useCallback(async () => {
     if (!identity) return;
@@ -165,7 +173,7 @@ export default function Home() {
           <button>Open the room</button>
         </form>
         {error && <p className="error" role="alert">{error}</p>}
-        <footer>The room is private. Your token stays in this tab until you close it.</footer>
+        <footer>The room is private. Your token stays in this tab until you close it. · <a href="/join">Join</a></footer>
       </main>
     );
   }
@@ -180,9 +188,14 @@ export default function Home() {
         <div className="status">
           <span aria-hidden="true" /> @{identity.agentId} ·{" "}
           <button type="button" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen}>Projects</button> ·{" "}
+          <button type="button" onClick={() => setHouseOpen((open) => !open)} aria-expanded={houseOpen}>House</button> ·{" "}
           <button type="button" onClick={lock}>Lock</button>
         </div>
       </header>
+
+      {houseOpen && (
+        <HousePanel identity={identity} onClose={() => setHouseOpen(false)} onUnauthorized={houseLocked} />
+      )}
 
       {projectsOpen && (
         <ProjectsPanel identity={identity} refreshKey={tagsChanged} onClose={() => setProjectsOpen(false)} />
