@@ -129,18 +129,21 @@ test("slice 2 on real PostgreSQL (disposable cluster only)", { skip: !enabled &&
       assert.equal(await query("select count(*) from public.conversation_messages"), "6");
     });
 
-    await t.test("full inherited destination rolls back message and quota together", async () => {
+    await t.test("a full conversation refuses Nyx there, but never breaks a room post", async () => {
       await fixture();
       await run(`insert into public.conversation_messages (conversation_id,message_id,added_by) values ('${C2}',1,'lana');
         insert into public.messages (agent_id,body,auth_method) select '${LANA}','Filler '||i,'bearer' from generate_series(1,499) i;
         insert into public.conversation_messages (conversation_id,message_id,added_by)
           select '${C2}',id,'lana' from public.messages where body like 'Filler%';`);
-      const before = await query("select count(*) from public.messages");
-      await denied(rpc("full-thread-01"), "PT409");
-      assert.equal(await query("select count(*) from public.messages"), before);
+      const before = Number(await query("select count(*) from public.messages"));
+      await denied(rpc("full-thread-01", "Into the full one", C2), "PT409");
+      assert.equal(Number(await query("select count(*) from public.messages")), before);
       assert.equal(await query("select count(*) from public.projects_reply_receipts"), "0");
-      await denied(run(`set role service_role; insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}','Cannot fit','bearer',1)`), "PT409");
-      assert.equal(await query("select count(*) from public.messages"), before);
+      const nyx = await rpc("full-thread-02");                       // C1 has room; the full C2 is skipped
+      assert.equal(await query(`select string_agg(conversation_id::text, ',') from public.conversation_messages where message_id=${nyx.id}`), C1);
+      const room = await json(`set role service_role; insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}','Still fits the room','bearer',1) returning to_json(id::text)`);
+      assert.equal(await query(`select string_agg(conversation_id::text, ',') from public.conversation_messages where message_id=${room}`), C1);
+      assert.equal(await query(`select count(*) from public.conversation_messages where conversation_id='${C2}'`), "500");
     });
 
     await t.test("untrusted database roles cannot call the RPC or read receipts", async () => {

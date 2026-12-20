@@ -41,6 +41,8 @@ before insert on public.conversation_messages
 for each row execute function public.enforce_conversation_capacity();
 
 -- Applies to every client. No historical backfill and no implicit project tags.
+-- A full conversation is skipped, never an error: curation must not make an ordinary room post fail (Andrew, review).
+-- projects_reply checks its own target conversation for room first, so Nyx's reply never lands invisibly.
 create function public.inherit_reply_conversations()
 returns trigger language plpgsql security invoker
 set search_path = pg_catalog, public
@@ -52,9 +54,12 @@ begin
     for member in select conversation_id from public.conversation_messages
       where message_id = new.reply_to order by conversation_id for share
     loop
-      insert into public.conversation_messages (conversation_id, message_id, added_by)
-        values (member.conversation_id, new.id, 'reply-inheritance')
-        on conflict (conversation_id, message_id) do nothing;
+      if (select count(*) from public.conversation_messages
+          where conversation_id = member.conversation_id) < 500 then
+        insert into public.conversation_messages (conversation_id, message_id, added_by)
+          values (member.conversation_id, new.id, 'reply-inheritance')
+          on conflict (conversation_id, message_id) do nothing;
+      end if;
     end loop;
   end if;
   return new;
@@ -114,6 +119,10 @@ begin
   if exists (select 1 from public.messages
     where agent_id = nyx_id and client_request_id = p_request_id) then
     raise exception using errcode = 'PT409', message = 'request_id was already used for a different message.';
+  end if;
+
+  if (select count(*) from public.conversation_messages where conversation_id = p_conversation_id) >= 500 then
+    raise exception using errcode = 'PT409', message = 'A conversation holds at most 500 messages.';
   end if;
 
   at_time := clock_timestamp();
