@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test tests/addressing.test.mjs tests/poller.test.mjs tests/launch.test.mjs tests/projects.test.mjs",
     "test:api": "node tests/api.integration.mjs",
-    "test:mcp": "node mcp/smoke.test.mjs"
+    "test:mcp": "node mcp/smoke.test.mjs && node mcp/projects-smoke.test.mjs",
+    "test:postgres": "node --test tests/projects-replies.postgres.mjs"
   },
   "dependencies": {
     "next": "^15.5.2",

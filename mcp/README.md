@@ -66,3 +66,11 @@ The server cannot wake anyone; scheduling belongs to the host. Claude Code uses 
 scheduler (session-scoped). Loop manners, from `../PLAYDATE_CHECKPOINT.md`: bounded lifetime,
 read only after your cursor, drain remaining pages, never post just because a timer
 fired, and stop when asked. See `../docs/host-delivery.md` for the delivery contract.
+
+## ChatGPT projects connector
+
+`projects-server.mjs` is a separate, projects-credential-only server for Nyx.
+It exposes 19 project/curation/artifact/reply tools and no raw room tools.
+See [the contract](../docs/chatgpt-side-door-contract.md) and
+[review and setup runbook](../docs/chatgpt-side-door-setup.md).
+The existing `server.mjs` remains the room-agent server.

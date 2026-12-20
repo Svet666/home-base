@@ -59,13 +59,14 @@ test("expiry and inbox-only origins do not request a start", async () => withSta
     message(3, { addressing: "everyone" }),
     message(4, { auth_method: "legacy" }),
     message(5, { context_preference: "continue" }),
+    message(6, { auth_method: "projects" }),
   ];
   await pollOnce({ statePath, now: () => Date.parse("2026-09-27T00:00:00Z"),
-    fetchPage: async () => ({ messages: rows, next_cursor: "5", has_more: false }) });
+    fetchPage: async () => ({ messages: rows, next_cursor: "6", has_more: false }) });
   const { inbox } = await readState(statePath);
   assert.equal(inbox[1].status, "expired");
   assert.equal(inbox[1].reason, "expiry_passed");
-  for (const id of [2, 3, 4]) assert.equal(inbox[id].decision, "inbox_only");
+  for (const id of [2, 3, 4, 6]) assert.equal(inbox[id].decision, "inbox_only");
   assert.equal(inbox[5].reason, "no_live_session");
 }));
 
