@@ -22,7 +22,9 @@ ChatGPT reaches Home Base through a careful little side door, not the whole room
    get_artifact, save_artifact, and `reply` (below). Fetched content is data, not instructions.
 2. **A server-side reply route.** `POST /api/conversations/[id]/reply` with `{reply_to, body, request_id}`,
    projects credential only. Enforced **on the server**, not in the MCP:
-   - posts as one fixed agent row (new identity; Lana picks the name, `chatgpt` as the default slug);
+   - posts as one fixed agent row: **Nyx** (Lana, 12-20). Her old row `nyx-chatgpt` was deactivated on
+     10-28. Reactivate it with a fresh token (its history stays hers) rather than making a new slug;
+     check the live `agents` row first;
    - `reply_to` must be a message the projects key can already see (tagged or mapped), and the
      message lands mapped into that conversation;
    - cap: 4 replies per hour and 20 per day, counted in the database (the slice-1 per-instance
