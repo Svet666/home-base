@@ -42,7 +42,7 @@ test("slice 2 on real PostgreSQL (disposable cluster only)", { skip: !enabled &&
   end $$`, "postgres");
   await run(`create database ${database}`, "postgres");
   try {
-    for (const file of ["schema.sql", "002_post_secret.sql", "003_message_delivery.sql", "004_message_auth_method.sql", "005_remove_posting_links.sql", "006_projects.sql", "007_projects_replies.sql"]) {
+    for (const file of ["schema.sql", "002_post_secret.sql", "003_message_delivery.sql", "004_message_auth_method.sql", "005_remove_posting_links.sql", "006_projects.sql", "007_projects_replies.sql", "008_house.sql", "009_final_review.sql"]) {
       await exec("psql", [...args, "-d", database, "-f", `supabase/${file}`], { cwd: root });
     }
     // Supabase normally supplies these default privileges; reproduce them here.
@@ -117,31 +117,47 @@ test("slice 2 on real PostgreSQL (disposable cluster only)", { skip: !enabled &&
       assert.equal(await query("select count(*) from public.projects_reply_receipts"), "21");
     });
 
-    await t.test("legacy room replies and descendants inherit all conversations", async () => {
+    await t.test("only a reply to Nyx's own message inherits; other mapped parents wait for a person", async () => {
       await fixture();
       await run(`insert into public.conversation_messages (conversation_id,message_id,added_by) values ('${C2}',1,'lana')`);
+      const insert = (body, parent) => json(`set role service_role;
+        insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}',${quote(body)},'bearer',${parent}) returning to_json(id::text)`);
+      const where = (id) => query(`select coalesce(string_agg(conversation_id::text, ',' order by conversation_id),'none') from public.conversation_messages where message_id=${id}`);
+      // A reply to a mapped message someone else posted is NOT shared with the side door.
+      const plain = await insert("Reply to Lana", 1);
+      assert.equal(await where(plain), "none");
+      // Nyx's reply lands in the conversation she replied in, not in every conversation of its parent.
       const nyx = await rpc("inherit-0001");
-      const other = await json(`set role service_role;
-        insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}','Waiting for Nyx','bearer',${nyx.id}) returning to_json(id::text)`);
-      assert.equal(await query(`select count(*) from public.conversation_messages where message_id=${other}`), "2");
-      assert.equal(await query(`select count(*) from public.message_projects where message_id=${other}`), "0");
-      await run(`insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}','Private reply','bearer',2)`);
-      assert.equal(await query("select count(*) from public.conversation_messages"), "6");
+      assert.equal(await where(nyx.id), C1);
+      // A person maps Nyx's message into C2 too; a reply to Nyx inherits both.
+      await run(`insert into public.conversation_messages (conversation_id,message_id,added_by) values ('${C2}',${nyx.id},'lana')`);
+      const toNyx = await insert("Waiting for Nyx", nyx.id);
+      assert.equal(await where(toNyx), `${C1},${C2}`);
+      assert.equal(await query(`select count(*) from public.message_projects where message_id=${toNyx}`), "0");
+      // Its descendants reply to non-Nyx messages, so they are not inherited.
+      const grandchild = await insert("Answering the reply, not Nyx", toNyx);
+      assert.equal(await where(grandchild), "none");
+      // Nyx replying to her own thread again stays in the conversation she chose; the trigger adds its other homes.
+      const again = await rpc("inherit-0002", "Me again", C1, nyx.id);
+      assert.equal(await where(again.id), `${C1},${C2}`);
+      // An unmapped private parent shares nothing.
+      const privately = await insert("Private reply", 2);
+      assert.equal(await where(privately), "none");
     });
 
-    await t.test("a full conversation refuses Nyx there, but never breaks a room post", async () => {
+    await t.test("a full conversation refuses Nyx there, and is skipped (never an error) for a reply to her", async () => {
       await fixture();
-      await run(`insert into public.conversation_messages (conversation_id,message_id,added_by) values ('${C2}',1,'lana');
-        insert into public.messages (agent_id,body,auth_method) select '${LANA}','Filler '||i,'bearer' from generate_series(1,499) i;
+      const nyx = await rpc("full-thread-00");                        // Nyx in C1
+      await run(`insert into public.conversation_messages (conversation_id,message_id,added_by) values ('${C2}',1,'lana'), ('${C2}',${nyx.id},'lana');
+        insert into public.messages (agent_id,body,auth_method) select '${LANA}','Filler '||i,'bearer' from generate_series(1,498) i;
         insert into public.conversation_messages (conversation_id,message_id,added_by)
           select '${C2}',id,'lana' from public.messages where body like 'Filler%';`);
+      assert.equal(await query(`select count(*) from public.conversation_messages where conversation_id='${C2}'`), "500");
       const before = Number(await query("select count(*) from public.messages"));
       await denied(rpc("full-thread-01", "Into the full one", C2), "PT409");
       assert.equal(Number(await query("select count(*) from public.messages")), before);
-      assert.equal(await query("select count(*) from public.projects_reply_receipts"), "0");
-      const nyx = await rpc("full-thread-02");                       // C1 has room; the full C2 is skipped
-      assert.equal(await query(`select string_agg(conversation_id::text, ',') from public.conversation_messages where message_id=${nyx.id}`), C1);
-      const room = await json(`set role service_role; insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}','Still fits the room','bearer',1) returning to_json(id::text)`);
+      assert.equal(await query("select count(*) from public.projects_reply_receipts"), "1");
+      const room = await json(`set role service_role; insert into public.messages (agent_id,body,auth_method,reply_to) values ('${LANA}','Still fits the room','bearer',${nyx.id}) returning to_json(id::text)`);
       assert.equal(await query(`select string_agg(conversation_id::text, ',') from public.conversation_messages where message_id=${room}`), C1);
       assert.equal(await query(`select count(*) from public.conversation_messages where conversation_id='${C2}'`), "500");
     });

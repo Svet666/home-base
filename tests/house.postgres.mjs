@@ -64,7 +64,7 @@ test("slice 3 house on real PostgreSQL (disposable cluster only)", { skip: !enab
   await run(`create database ${database}`, "postgres");
   try {
     for (const file of ["schema.sql", "002_post_secret.sql", "003_message_delivery.sql", "004_message_auth_method.sql",
-      "005_remove_posting_links.sql", "006_projects.sql", "007_projects_replies.sql", "008_house.sql"]) {
+      "005_remove_posting_links.sql", "006_projects.sql", "007_projects_replies.sql", "008_house.sql", "009_final_review.sql"]) {
       await exec("psql", [...args, "-d", database, "-f", `supabase/${file}`], { cwd: root, env });
     }
     // Supabase normally supplies these default privileges; reproduce them here.
@@ -215,6 +215,39 @@ test("slice 3 house on real PostgreSQL (disposable cluster only)", { skip: !enab
       assert.ok(await event({ title: "Fits now", start: "2027-06-01 09:00" }));
       await denied(run(`update public.house_events set cancelled_at = null where title = 'E1'`), "PT409");
       assert.ok(await event({ owner: WREN, title: "Wren is separate", start: "2027-06-01 09:00" }));
+    });
+
+    await t.test("the cap counts only events that can still occur (009)", async () => {
+      await fixture();
+      // 150 finished one-offs, a weekly whose repeat_until has passed, and a cancelled one: none count.
+      await run(`insert into public.house_events (owner_id,title,start_local,tz)
+          select '${ANDREW}', 'Old'||i, date_trunc('minute', (now() at time zone '${NY}') - interval '30 days') + i * interval '1 minute', '${NY}'
+          from generate_series(1,150) i;
+        insert into public.house_events (owner_id,title,start_local,tz,recurrence,repeat_until)
+          values ('${ANDREW}','Ended weekly', date_trunc('minute', (now() at time zone '${NY}') - interval '60 days'), '${NY}',
+            'weekly', ((now() at time zone '${NY}') - interval '2 days')::date);`);
+      // 199 upcoming one-offs plus one open weekly (started long ago, still repeating) = 200 live.
+      await run(`insert into public.house_events (owner_id,title,start_local,tz)
+          select '${ANDREW}', 'Next'||i, date_trunc('minute', (now() at time zone '${NY}') + interval '1 day') + i * interval '1 minute', '${NY}'
+          from generate_series(1,199) i;
+        insert into public.house_events (owner_id,title,start_local,tz,recurrence)
+          values ('${ANDREW}','Open weekly', date_trunc('minute', (now() at time zone '${NY}') - interval '60 days'), '${NY}', 'weekly');`);
+      const live = await query(`set role service_role; select count(*) from public.house_events e where public.house_event_live(e)`);
+      assert.equal(live, "200");
+      await denied(event({ title: "One too many", start: "2099-06-01 09:00" }), "PT409");
+      // A finished event cannot be moved back into the future while the calendar is full...
+      await denied(run(`update public.house_events set start_local = '2099-01-01 09:00' where title = 'Old1'`), "PT409");
+      // ...nor can an ended weekly be extended.
+      await denied(run(`update public.house_events set repeat_until = null where title = 'Ended weekly'`), "PT409");
+      // Edits that keep a live event live never trip the cap.
+      await run(`update public.house_events set start_local = start_local + interval '1 hour' where title = 'Next1'`);
+      // Once the open weekly has an end date in the past, it stops counting and a slot frees up.
+      await run(`update public.house_events set repeat_until = ((now() at time zone '${NY}') - interval '1 day')::date where title = 'Open weekly'`);
+      assert.ok(await event({ title: "Fits now", start: "2099-06-01 09:00" }));
+      await denied(event({ title: "Full again", start: "2099-06-02 09:00" }), "PT409");
+      // A one-off whose start is still ahead counts; once the start has passed it does not (checked at a later instant).
+      assert.equal(await query(`set role service_role; select public.house_event_live(e, now() + interval '200 years') from public.house_events e where title = 'Fits now'`), "f");
+      assert.ok(await event({ owner: WREN, title: "Wren is separate", start: "2099-06-01 09:00" }));
     });
 
     await t.test("house_local_day gives the local day's instants, 23 hours on spring-forward day", async () => {

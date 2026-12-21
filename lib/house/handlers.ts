@@ -16,7 +16,7 @@ import {
   type Caller, type Db,
 } from "@/lib/projects/core";
 import {
-  DAY_MS, EVENT_INPUT_FIELDS, MAX_ACTIVE_EVENTS, eventFields, instant, requestId, status, timeZone,
+  DAY_MS, EVENT_INPUT_FIELDS, MAX_ACTIVE_EVENTS, canStillOccur, eventFields, instant, requestId, status, timeZone,
   type EventFields,
 } from "@/lib/house/validate";
 
@@ -222,7 +222,7 @@ export const listEvents = route("read", "seen", async (_request, _params, caller
 function dbFailure(result: { status: number; data: any }): never {
   const code = result.data?.code;
   if (code === "PT400") throw new HttpError(400, result.data.message || "Invalid event.");
-  if (code === "PT409") throw new HttpError(409, result.data.message || "Too many active events.");
+  if (code === "PT409") throw new HttpError(409, result.data.message || "Too many upcoming events.");
   if (code === "23514" || code === "22007" || code === "22008") throw new HttpError(400, "The event breaks a calendar rule.");
   throw new HttpError(503, "Home Base could not save the event.");
 }
@@ -248,10 +248,14 @@ export const createEvent = route("write", "seen", async (_request, _params, call
     const prior = await priorRequest(d, caller.agentUuid, clientRequestId);
     if (prior) return replay(prior, hash);
   }
+  // Only events that can still occur count (the database trigger in 009 has the same rule and the final say).
   const active = await select(d, "house_events", new URLSearchParams({
-    owner_id: `eq.${caller.agentUuid}`, cancelled_at: "is.null", select: "id", limit: String(MAX_ACTIVE_EVENTS),
+    owner_id: `eq.${caller.agentUuid}`, cancelled_at: "is.null", select: "id,start_local,tz,recurrence,repeat_until",
   }));
-  if (active.length >= MAX_ACTIVE_EVENTS) throw new HttpError(409, "A calendar holds at most 200 active events.");
+  const now = new Date();
+  if (active.filter((row) => canStillOccur(row, now)).length >= MAX_ACTIVE_EVENTS) {
+    throw new HttpError(409, "A calendar holds at most 200 upcoming events.");
+  }
 
   const result = await rest(d, `house_events?select=${encodeURIComponent(EVENT_SELECT)}`, {
     method: "POST", prefer: "return=representation",
