@@ -179,11 +179,12 @@ export async function POST(request: NextRequest) {
         recipients: addressed.recipients, addressing: addressed.addressing,
       }, { status: 201 });
     }
-    // Mapping inheritance can reject a full conversation. PostgREST custom SQL
-    // states use PT409; preserve that failure instead of treating it as a retry.
+    // Defensive: reply inheritance skips a full conversation (it never raises), so no
+    // shipped trigger sends PT409 here. If a future trigger does, report it as a
+    // capacity conflict instead of treating it as a retry of an earlier post.
     if (!insertResponse.ok) {
       const error = await insertResponse.json().catch(() => ({}));
-      if (error.code === "PT409") return NextResponse.json({ error: "A conversation holds at most 500 messages." }, { status: 409 });
+      if (error.code === "PT409") return NextResponse.json({ error: "A conversation this reply joins is full." }, { status: 409 });
     }
     if (insertResponse.status !== 409) throw new Error("The message could not be saved.");
 

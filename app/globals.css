@@ -193,3 +193,6 @@ footer a, .status a, .join a { color: inherit; }
   .house-grid { grid-template-columns: 1fr; }
   .status { flex-wrap: wrap; }
 }
+
+.house-finished { margin-top: 0.4rem; }
+.house-finished summary { cursor: pointer; font-size: 0.85rem; opacity: 0.75; }

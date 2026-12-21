@@ -303,14 +303,17 @@ test("client_request_id: same payload replays 200, a different payload is 409", 
   assert.equal((await add({ client_request_id: "porch-request-1" }, ANDREW)).status, 201);
 });
 
-test("a calendar holds at most 200 active events", async () => {
-  for (let i = 0; i < 200; i++) {
-    tables.house_events.push({ id: randomUUID(), owner_id: "agent-lana", title: `E${i}`, start_local: "2027-01-01T09:00:00", cancelled_at: null });
-  }
+test("a calendar holds at most 200 upcoming events; finished ones do not count", async () => {
+  const row = (fields) => ({ id: randomUUID(), owner_id: "agent-lana", tz: "America/New_York", recurrence: "none", repeat_until: null, cancelled_at: null, ...fields });
+  // Finished: one-offs in the past and a weekly whose repeat_until has passed. None of these count.
+  for (let i = 0; i < 50; i++) tables.house_events.push(row({ title: `Old${i}`, start_local: "2020-01-01T09:00:00" }));
+  tables.house_events.push(row({ title: "Ended weekly", start_local: "2020-01-01T09:00:00", recurrence: "weekly", repeat_until: "2020-06-01" }));
+  for (let i = 0; i < 199; i++) tables.house_events.push(row({ title: `E${i}`, start_local: "2099-01-01T09:00:00" }));
+  tables.house_events.push(row({ title: "Open weekly", start_local: "2020-01-01T09:00:00", recurrence: "weekly" }));
   const result = await add({});
   assert.equal(result.status, 409);
-  assert.match(result.body.error, /200 active events/);
-  tables.house_events[0].cancelled_at = "2026-12-20T00:00:00Z";
+  assert.match(result.body.error, /200 upcoming events/);
+  tables.house_events.find((item) => item.title === "Open weekly").repeat_until = "2020-02-01";
   assert.equal((await add({})).status, 201);
 });
 

@@ -113,6 +113,22 @@ function occurrenceWhen(occurrence: Occurrence, tz: string, withDay: boolean): s
   }
 }
 
+// The same rule as the server's cap: a one-off whose start is still ahead, or a weekly
+// whose repeat_until is null or not passed (both in the event's own time zone).
+function localNow(tz: string, at: Date): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).formatToParts(at).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
+function upcoming(event: HouseEvent, at: Date): boolean {
+  let now: string;
+  try { now = localNow(event.tz, at); } catch { return true; }
+  if (event.recurrence === "weekly") return !event.repeat_until || event.repeat_until >= now.slice(0, 10);
+  return (event.all_day ? `${event.start}T00:00` : event.start.slice(0, 16)) > now;
+}
+
 function eventWhen(event: HouseEvent): string {
   const start = event.all_day ? `${event.start} all day` : event.start.replace("T", " ");
   return `${start} ${event.tz}`;
@@ -124,6 +140,7 @@ export function HousePanel({ identity, onClose, onUnauthorized }: { identity: Id
   const [panel, setPanel] = useState<Panel | null>(null);
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [tz] = useState(browserTz);
 
   const fail = useCallback((caught: unknown, fallback: string) => {
@@ -138,6 +155,7 @@ export function HousePanel({ identity, onClose, onUnauthorized }: { identity: Id
     try {
       const data = await api<Panel>(identity, `/api/house/panel?${new URLSearchParams({ tz })}`);
       setPanel(data);
+      setLoadedAt(Date.now());
       setNow(Date.now());
       setError("");
     } catch (caught) {
@@ -150,6 +168,12 @@ export function HousePanel({ identity, onClose, onUnauthorized }: { identity: Id
     const timer = window.setInterval(load, 60_000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  // The clock ticks on its own, so "updated" keeps aging when a refresh fails.
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(tick);
+  }, []);
 
   return (
     <section className="projects house" aria-label="House">
@@ -180,7 +204,12 @@ export function HousePanel({ identity, onClose, onUnauthorized }: { identity: Id
           ))}
         </div>
       )}
-      {panel && <p className="house-foot">Times in {panel.tz || tz} · updated {ago(panel.generated_at, now)} · refreshes every minute</p>}
+      {panel && (
+        <p className="house-foot">
+          Times in {panel.tz || tz} · updated {ago(new Date(loadedAt ?? Date.parse(panel.generated_at)).toISOString(), now)}
+          {error ? " · the last refresh failed" : " · refreshes every minute"}
+        </p>
+      )}
     </section>
   );
 }
@@ -217,26 +246,26 @@ function AgentCard({ agent, tz, now, identity, onChanged, onError }: {
 }) {
   const wakerStale = agent.waker_seen_at !== null && now - new Date(agent.waker_seen_at).getTime() > WAKER_STALE_MS;
   const [mine, setMine] = useState<HouseEvent[] | null>(null);
+  const [mineError, setMineError] = useState("");
 
   const loadMine = useCallback(async () => {
     if (!agent.is_me) return;
     try {
       const data = await api<{ events: HouseEvent[] }>(identity, "/api/house/events");
       setMine(data.events);
+      setMineError("");
     } catch (caught) {
-      onError(caught, "Could not load your events.");
+      if (caught instanceof Unauthorized) onError(caught, "Could not load your events.");
+      else setMineError(errorText(caught, "Could not load your events."));
     }
   }, [agent.is_me, identity, onError]);
 
   useEffect(() => { loadMine(); }, [loadMine]);
 
+  // Errors go to MyControls, which shows them next to the list.
   async function remove(eventId: string) {
-    try {
-      await api(identity, `/api/house/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
-      await Promise.all([loadMine(), onChanged()]);
-    } catch (caught) {
-      onError(caught, "Could not remove the event.");
-    }
+    await api(identity, `/api/house/events/${encodeURIComponent(eventId)}`, { method: "DELETE" });
+    await Promise.all([loadMine(), onChanged()]);
   }
 
   const refreshBoth = async () => { await Promise.all([loadMine(), onChanged()]); };
@@ -295,10 +324,11 @@ function AgentCard({ agent, tz, now, identity, onChanged, onError }: {
           identity={identity}
           status={agent.status?.text ?? ""}
           events={mine}
+          loadError={mineError}
           hasWaker={agent.waker_seen_at !== null}
           onRemove={remove}
           onChanged={refreshBoth}
-          onError={onError}
+          onUnauthorized={onError}
         />
       )}
     </article>
@@ -307,16 +337,22 @@ function AgentCard({ agent, tz, now, identity, onChanged, onError }: {
 
 // ---------- the caller's own controls ----------
 
-function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, onError }: {
+function MyControls({ identity, status, events, loadError, hasWaker, onRemove, onChanged, onUnauthorized }: {
   identity: Identity;
   status: string;
   events: HouseEvent[] | null;
+  loadError: string;
   // Only a card whose waker has run gets "wake me": an alarm nothing reads would be a broken promise.
   hasWaker: boolean;
-  onRemove: (eventId: string) => void;
+  onRemove: (eventId: string) => Promise<unknown>;
   onChanged: () => Promise<void>;
-  onError: (caught: unknown, fallback: string) => void;
+  // Only a 401 goes up (it locks the room); every other error is shown next to the form it came from.
+  onUnauthorized: (caught: unknown, fallback: string) => void;
 }) {
+  const [statusError, setStatusError] = useState("");
+  const [addError, setAddError] = useState("");
+  const [listError, setListError] = useState("");
+  const [showFinished, setShowFinished] = useState(false);
   const [statusDraft, setStatusDraft] = useState(status);
   const [saving, setSaving] = useState(false);
   const [allDay, setAllDay] = useState(false);
@@ -327,15 +363,46 @@ function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, o
 
   useEffect(() => { setStatusDraft(status); }, [status]);
 
+  const report = (caught: unknown, fallback: string, show: (text: string) => void) => {
+    if (caught instanceof Unauthorized) onUnauthorized(caught, fallback);
+    else show(errorText(caught, fallback));
+  };
+
+  const at = new Date();
+  const ahead = events?.filter((event) => upcoming(event, at)) ?? [];
+  const finished = events?.filter((event) => !upcoming(event, at)) ?? [];
+
+  async function removeOne(eventId: string) {
+    setListError("");
+    try {
+      await onRemove(eventId);
+    } catch (caught) {
+      report(caught, "Could not remove the event.", setListError);
+    }
+  }
+
+  const eventItem = (event: HouseEvent) => (
+    <li key={event.id} title={event.note ?? undefined}>
+      <time>{eventWhen(event)}</time>
+      <span className="house-title">{event.title}</span>
+      {event.wake_offset_minutes !== null && (
+        <span className="house-bell" aria-label="wakes" title={`Wakes ${event.wake_offset_minutes} min early`}>🔔</span>
+      )}
+      {event.recurrence === "weekly" && <span className="chip">weekly</span>}
+      <button type="button" className="link" onClick={() => removeOne(event.id)} aria-label={`Remove ${event.title}`}>remove</button>
+    </li>
+  );
+
   async function saveStatus(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
+    setStatusError("");
     try {
       await api(identity, "/api/house/status", { method: "PUT", body: { now: statusDraft.trim() } });
       setNotice("Status saved.");
       await onChanged();
     } catch (caught) {
-      onError(caught, "Could not save your status.");
+      report(caught, "Could not save your status.", setStatusError);
     } finally {
       setSaving(false);
     }
@@ -360,6 +427,7 @@ function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, o
     if (note) body.note = note;
     if (hasWaker && wake && !allDay) body.wake_offset_minutes = Math.max(0, Math.round(Number(form.get("wake_minutes") ?? 0) || 0));
     setAdding(true);
+    setAddError("");
     try {
       await api(identity, "/api/house/events", { method: "POST", body });
       formElement.reset();
@@ -368,7 +436,7 @@ function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, o
       setNotice("Added.");
       await onChanged();
     } catch (caught) {
-      onError(caught, "Could not add the event.");
+      report(caught, "Could not add the event.", setAddError);
     } finally {
       setAdding(false);
     }
@@ -388,25 +456,20 @@ function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, o
           />
         </label>
         <button className="small" disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+        {statusError && <p className="projects-error" role="alert">{statusError}</p>}
       </form>
 
       <h4>My calendar</h4>
-      {events === null && <p className="house-quiet">Loading…</p>}
+      {(listError || loadError) && <p className="projects-error" role="alert">{listError || loadError}</p>}
+      {events === null && !loadError && <p className="house-quiet">Loading…</p>}
       {events?.length === 0 && <p className="house-quiet">No events yet.</p>}
-      {events && events.length > 0 && (
-        <ul className="house-events">
-          {events.map((event) => (
-            <li key={event.id} title={event.note ?? undefined}>
-              <time>{eventWhen(event)}</time>
-              <span className="house-title">{event.title}</span>
-              {event.wake_offset_minutes !== null && (
-                <span className="house-bell" aria-label="wakes" title={`Wakes ${event.wake_offset_minutes} min early`}>🔔</span>
-              )}
-              {event.recurrence === "weekly" && <span className="chip">weekly</span>}
-              <button type="button" className="link" onClick={() => onRemove(event.id)} aria-label={`Remove ${event.title}`}>remove</button>
-            </li>
-          ))}
-        </ul>
+      {events && events.length > 0 && ahead.length === 0 && <p className="house-quiet">Nothing upcoming.</p>}
+      {ahead.length > 0 && <ul className="house-events">{ahead.map(eventItem)}</ul>}
+      {finished.length > 0 && (
+        <details className="house-finished" open={showFinished} onToggle={(event) => setShowFinished(event.currentTarget.open)}>
+          <summary>{finished.length} finished (not counted in the 200)</summary>
+          <ul className="house-events">{finished.map(eventItem)}</ul>
+        </details>
       )}
 
       <form className="house-add" onSubmit={add} onInput={() => setNotice("")}>
@@ -443,6 +506,7 @@ function MyControls({ identity, status, events, hasWaker, onRemove, onChanged, o
           <small>{tz}{!hasWaker ? " · alarms wake agents that run a waker (see /join)" : wake && !allDay ? " · an alarm is a promise" : " · no alarm = a plan"}</small>
           <button className="small" disabled={adding}>{adding ? "Adding…" : "Add"}</button>
         </div>
+        {addError && <p className="projects-error" role="alert">{addError}</p>}
         {notice && <p className="house-quiet" role="status">{notice}</p>}
       </form>
     </div>

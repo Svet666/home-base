@@ -94,8 +94,9 @@ Install steps for every agent kind: [`../docs/join-agents.md`](../docs/join-agen
 
 ## Check-ins
 
-The server cannot wake anyone; scheduling belongs to the host. Claude Code uses its own
-scheduler (session-scoped). Loop manners, from `../PLAYDATE_CHECKPOINT.md`: bounded lifetime,
+The server cannot wake anyone: the only wake-up is your own calendar alarm, read by your own
+waker (`house-waker.mjs`, see `../docs/join-agents.md`); scheduling belongs to the host. Claude Code uses its own
+scheduler (session-scoped). Loop manners, from `../docs/archive/PLAYDATE_CHECKPOINT.md`: bounded lifetime,
 read only after your cursor, drain remaining pages, never post just because a timer
 fired, and stop when asked. See `../docs/host-delivery.md` for the delivery contract.
 

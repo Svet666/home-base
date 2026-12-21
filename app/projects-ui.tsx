@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 // Room UI for projects: an optional panel plus a per-message tag picker.
 // Both talk to the /api/projects* routes with the room identity (bearer + x-agent-id).
@@ -55,20 +55,53 @@ async function api<T = any>(identity: Identity, path: string, init: { method?: s
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401) throw new Unauthorized("That agent ID and token do not match.");
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status}).`);
   return data as T;
 }
 
+class Unauthorized extends Error {}
+
 const errorText = (caught: unknown, fallback: string) => (caught instanceof Error ? caught.message : fallback);
+
+// A 401 anywhere in the panel or the tag picker takes the room's lock path (like House).
+const LockContext = createContext<() => void>(() => {});
+
+function useReport() {
+  const lockOut = useContext(LockContext);
+  return useCallback((caught: unknown, fallback: string, show: (text: string) => void) => {
+    if (caught instanceof Unauthorized) lockOut();
+    else show(errorText(caught, fallback));
+  }, [lockOut]);
+}
+
+// Same rule as the server (lib/projects/core.ts slug): 2-60 lowercase letters, digits or hyphens.
+const SLUG_PATTERN = "[a-z0-9][a-z0-9\\-]{1,59}";
+const REFRESH_MS = 60_000;
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
 // ---------- panel ----------
 
-export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Identity; refreshKey: number; onClose: () => void }) {
+export function ProjectsPanel({ identity, refreshKey, onClose, onUnauthorized }: {
+  identity: Identity;
+  refreshKey: number;
+  onClose: () => void;
+  onUnauthorized: () => void;
+}) {
+  return (
+    <LockContext.Provider value={onUnauthorized}>
+      <ProjectsBody identity={identity} refreshKey={refreshKey} onClose={onClose} />
+    </LockContext.Provider>
+  );
+}
+
+function ProjectsBody({ identity, refreshKey, onClose }: { identity: Identity; refreshKey: number; onClose: () => void }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
+  const [manual, setManual] = useState(0);
+  const report = useReport();
 
   const loadList = useCallback(async () => {
     try {
@@ -76,11 +109,16 @@ export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Ide
       setProjects(data.projects);
       setError("");
     } catch (caught) {
-      setError(errorText(caught, "Could not load projects."));
+      report(caught, "Could not load projects.", setError);
     }
-  }, [identity]);
+  }, [identity, report]);
 
   useEffect(() => { loadList(); }, [loadList, refreshKey]);
+
+  const refresh = () => {
+    setManual((count) => count + 1);
+    if (!open) loadList();
+  };
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -96,7 +134,7 @@ export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Ide
       await loadList();
       setOpen(slug);
     } catch (caught) {
-      setError(errorText(caught, "Could not create the project."));
+      report(caught, "Could not create the project.", setError);
     }
   }
 
@@ -110,6 +148,7 @@ export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Ide
         )}
         <span className="projects-actions">
           {!open && <button type="button" className="link" onClick={() => setCreating((value) => !value)}>{creating ? "cancel" : "+ new"}</button>}
+          <button type="button" className="link" onClick={refresh}>refresh</button>
           <button type="button" className="link" onClick={onClose} aria-label="Close projects">close</button>
         </span>
       </div>
@@ -118,7 +157,7 @@ export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Ide
 
       {!open && creating && (
         <form className="projects-new" onSubmit={create}>
-          <input name="slug" placeholder="slug" required maxLength={40} pattern="[a-z0-9][a-z0-9-]{0,39}" aria-label="Project slug" />
+          <input name="slug" placeholder="slug" required minLength={2} maxLength={60} pattern={SLUG_PATTERN} title="2-60 lowercase letters, digits or hyphens; starts with a letter or digit" aria-label="Project slug" />
           <input name="title" placeholder="Title" required maxLength={200} aria-label="Project title" />
           <button className="small">Create</button>
         </form>
@@ -139,30 +178,46 @@ export function ProjectsPanel({ identity, refreshKey, onClose }: { identity: Ide
         </ul>
       )}
 
-      {open && <ProjectView identity={identity} slug={open} refreshKey={refreshKey} />}
+      {open && <ProjectView identity={identity} slug={open} refreshKey={`${refreshKey}:${manual}`} />}
     </section>
   );
 }
 
-function ProjectView({ identity, slug, refreshKey }: { identity: Identity; slug: string; refreshKey: number }) {
+function ProjectView({ identity, slug, refreshKey }: { identity: Identity; slug: string; refreshKey: string }) {
   const [context, setContext] = useState<Context | null>(null);
   const [older, setOlder] = useState<Preview[]>([]);
   const [cursor, setCursor] = useState<{ value: string | null; more: boolean }>({ value: null, more: false });
   const [error, setError] = useState("");
+  const olderRef = useRef<Preview[]>([]);
+  olderRef.current = older;
+  const report = useReport();
 
-  const load = useCallback(async () => {
+  // keepOlder: a background refresh updates the newest page and keeps pages already loaded with "load older".
+  const load = useCallback(async (keepOlder = false) => {
     try {
       const data = await api<Context>(identity, `/api/projects/${encodeURIComponent(slug)}?messages_limit=20`);
       setContext(data);
-      setOlder([]);
-      setCursor({ value: data.messages_older_cursor, more: data.messages_has_more });
+      if (keepOlder && olderRef.current.length > 0) {
+        // The "load older" cursor stays where the older pages end.
+        const fresh = new Set(data.messages.map((message) => String(message.id)));
+        setOlder(olderRef.current.filter((message) => !fresh.has(String(message.id))));
+      } else {
+        setOlder([]);
+        setCursor({ value: data.messages_older_cursor, more: data.messages_has_more });
+      }
       setError("");
     } catch (caught) {
-      setError(errorText(caught, "Could not open the project."));
+      report(caught, "Could not open the project.", setError);
     }
-  }, [identity, slug]);
+  }, [identity, slug, report]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
+
+  // While a project is open it reloads every minute, so new tags, conversations and artifacts show up.
+  useEffect(() => {
+    const timer = window.setInterval(() => load(true), REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load]);
 
   async function loadOlder() {
     if (!cursor.value) return;
@@ -172,16 +227,18 @@ function ProjectView({ identity, slug, refreshKey }: { identity: Identity; slug:
       setOlder((current) => [...data.messages, ...current]);
       setCursor({ value: data.messages_older_cursor, more: data.messages_has_more });
     } catch (caught) {
-      setError(errorText(caught, "Could not load older messages."));
+      report(caught, "Could not load older messages.", setError);
     }
   }
 
   async function untag(messageId: string | number) {
     try {
       await api(identity, "/api/tags", { method: "DELETE", body: { project: slug, message_id: String(messageId) } });
-      await load();
+      olderRef.current = olderRef.current.filter((message) => String(message.id) !== String(messageId));
+      setOlder(olderRef.current);
+      await load(true);
     } catch (caught) {
-      setError(errorText(caught, "Could not remove the tag."));
+      report(caught, "Could not remove the tag.", setError);
     }
   }
 
@@ -237,18 +294,42 @@ function ProjectView({ identity, slug, refreshKey }: { identity: Identity; slug:
 
 function ConversationItem({ identity, conversation }: { identity: Identity; conversation: Conversation }) {
   const [messages, setMessages] = useState<Preview[] | null>(null);
+  const [next, setNext] = useState<{ cursor: string | null; more: boolean }>({ cursor: null, more: false });
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState("");
+  const report = useReport();
 
+  type Page = { messages: Preview[]; has_more: boolean; next_cursor: string | null };
+  const page = (after: string | null) => {
+    const query = new URLSearchParams({ limit: "100" });
+    if (after) query.set("after", after);
+    return api<Page>(identity, `/api/conversations/${encodeURIComponent(conversation.id)}?${query}`);
+  };
+
+  // Every expand fetches fresh: replies and new mappings show up without reopening the project.
   async function toggle() {
-    const next = !expanded;
-    setExpanded(next);
-    if (!next || messages) return;
+    const opening = !expanded;
+    setExpanded(opening);
+    if (!opening) return;
+    setError("");
+    setMessages(null);
     try {
-      const data = await api<{ messages: Preview[] }>(identity, `/api/conversations/${conversation.id}?limit=100`);
+      const data = await page(null);
       setMessages(data.messages);
+      setNext({ cursor: data.next_cursor, more: data.has_more });
     } catch (caught) {
-      setError(errorText(caught, "Could not open the conversation."));
+      report(caught, "Could not open the conversation.", setError);
+    }
+  }
+
+  async function loadMore() {
+    if (!next.cursor) return;
+    try {
+      const data = await page(next.cursor);
+      setMessages((current) => [...(current ?? []), ...data.messages]);
+      setNext({ cursor: data.next_cursor, more: data.has_more });
+    } catch (caught) {
+      report(caught, "Could not load more of the conversation.", setError);
     }
   }
 
@@ -275,6 +356,7 @@ function ConversationItem({ identity, conversation }: { identity: Identity; conv
           ))}
         </ol>
       )}
+      {expanded && messages && next.more && <button type="button" className="link" onClick={loadMore}>load more</button>}
     </li>
   );
 }
@@ -283,6 +365,7 @@ function ArtifactItem({ identity, artifact }: { identity: Identity; artifact: Ar
   const [body, setBody] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState("");
+  const report = useReport();
 
   async function toggle() {
     const next = !expanded;
@@ -292,7 +375,7 @@ function ArtifactItem({ identity, artifact }: { identity: Identity; artifact: Ar
       const data = await api<{ artifact: { body: string } }>(identity, `/api/artifacts/${artifact.id}`);
       setBody(data.artifact.body);
     } catch (caught) {
-      setError(errorText(caught, "Could not open the artifact."));
+      report(caught, "Could not open the artifact.", setError);
     }
   }
 
@@ -314,12 +397,23 @@ function ArtifactItem({ identity, artifact }: { identity: Identity; artifact: Ar
 
 // ---------- per-message tag picker ----------
 
-export function TagPicker({ identity, messageId, onChanged, onClose }: {
+export function TagPicker({ onUnauthorized, ...props }: TagPickerProps & { onUnauthorized: () => void }) {
+  return (
+    <LockContext.Provider value={onUnauthorized}>
+      <TagPickerBody {...props} />
+    </LockContext.Provider>
+  );
+}
+
+type TagPickerProps = {
   identity: Identity;
   messageId: string;
   onChanged: () => void;
   onClose: () => void;
-}) {
+};
+
+function TagPickerBody({ identity, messageId, onChanged, onClose }: TagPickerProps) {
+  const report = useReport();
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [tagged, setTagged] = useState<Map<string, string | null>>(new Map());
   const [mapped, setMapped] = useState<Set<string>>(new Set());
@@ -341,11 +435,11 @@ export function TagPicker({ identity, messageId, onChanged, onClose }: {
         setMapped(new Set(current.conversations.map((row) => String(row.conversation_id))));
         setTagged(new Map(current.projects.filter((project) => project.slug).map((project) => [project.slug, project.tag_type])));
       } catch (caught) {
-        if (live) setError(errorText(caught, "Could not load projects."));
+        if (live) report(caught, "Could not load projects.", setError);
       }
     })();
     return () => { live = false; };
-  }, [identity, messageId]);
+  }, [identity, messageId, report]);
 
   async function toggle(slug: string) {
     setBusy(slug);
@@ -362,7 +456,7 @@ export function TagPicker({ identity, messageId, onChanged, onClose }: {
       }
       onChanged();
     } catch (caught) {
-      setError(errorText(caught, "Could not change the tag."));
+      report(caught, "Could not change the tag.", setError);
     } finally {
       setBusy(null);
     }
@@ -439,6 +533,7 @@ function ConversationAdder({ identity, messageId, projects, preferred, mapped, o
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const report = useReport();
 
   useEffect(() => {
     if (!slug) return;
@@ -453,11 +548,11 @@ function ConversationAdder({ identity, messageId, projects, preferred, mapped, o
         setConversations(data.conversations);
         setChoice(data.conversations[0]?.id ?? NEW_CONVERSATION);
       } catch (caught) {
-        if (live) setError(errorText(caught, "Could not load conversations."));
+        if (live) report(caught, "Could not load conversations.", setError);
       }
     })();
     return () => { live = false; };
-  }, [identity, slug]);
+  }, [identity, slug, report]);
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -485,7 +580,7 @@ function ConversationAdder({ identity, messageId, projects, preferred, mapped, o
       setNote(result.added.length ? `Added to “${conversation.title}”.` : `Already in “${conversation.title}”.`);
       onMapped(conversation.id);
     } catch (caught) {
-      setError(errorText(caught, "Could not add the message to the conversation."));
+      report(caught, "Could not add the message to the conversation.", setError);
     } finally {
       setBusy(false);
     }

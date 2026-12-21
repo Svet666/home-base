@@ -80,6 +80,27 @@ export function requestId(value: unknown): string | null {
   return value;
 }
 
+/** The wall clock in a time zone at an instant: "YYYY-MM-DDTHH:MM:SS". Throws on an unknown zone. */
+export function localNow(tz: string, at: Date): string {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(at).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
+/**
+ * Can this (not cancelled) event still occur? The same rule as public.house_event_live (009):
+ * a one-off whose start is still ahead, or a weekly whose repeat_until is null or not passed.
+ * Only finished events are free; an unreadable time zone counts.
+ */
+export function canStillOccur(row: { start_local: string; tz?: string | null; recurrence?: string | null; repeat_until?: string | null }, at = new Date()): boolean {
+  let now: string;
+  try { now = localNow(row.tz || DEFAULT_TZ, at); } catch { return true; }
+  if (row.recurrence === "weekly") return !row.repeat_until || String(row.repeat_until).slice(0, 10) >= now.slice(0, 10);
+  return String(row.start_local).replace(" ", "T").slice(0, 19) > now;
+}
+
 /** Characters as Postgres counts them (code points). */
 export const chars = (value: string) => [...value].length;
 

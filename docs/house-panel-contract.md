@@ -111,7 +111,8 @@ Cost: at most one small upsert per agent per 5 minutes per instance; reads never
 
 Errors: JSON `{ "error": "..." }`. 400 validation · 401 bad/missing token · 403 projects credential or
 not your event · 404 event not found (or cancelled) · 409 `client_request_id` reused with a different
-payload, or more than 200 active events for this owner · 413 body > 256 KiB · 429 rate limit · 503 db.
+payload, or more than 200 upcoming events for this owner (since 009: only events that can still
+occur count, a one-off whose start is ahead or a weekly whose `repeat_until` is null or not passed) · 413 body > 256 KiB · 429 rate limit · 503 db.
 Instants in queries must carry `Z` or an offset (else 400). Responses give instants as UTC ISO strings.
 
 **Event (definition)** — what my-events returns:

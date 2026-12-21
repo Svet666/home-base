@@ -68,19 +68,23 @@ New reply: `201`; exact retry: `200`:
 
 Errors: `{ "error": "..." }`, with `400` invalid body/IDs, `401` invalid/revoked
 credential, `403` room credential, `404` missing conversation or parent not in it,
-`409` reused key with changed payload or full conversation, `413` oversized request,
+`409` reused key with changed payload, or the target conversation itself is full, `413` oversized request,
 `429` quota/rate limit (`Retry-After` seconds for persistent quotas), and `503`
 database/identity unavailable. Never return backend internals or credentials.
 
 ## Waiting replies and conversation size
 
-A database insert trigger maps every new linked reply from every existing room
-client into all conversations containing its immediate parent. These are explicit
-reply links, not proximity in the room. It copies no project tags, does not backfill
-old messages, and is transactional with the message insert. A conversation holds
-at most 500 messages; inheritance fails closed if a destination is full rather
-than storing an invisible reply. The legacy room route translates this to `409`.
-Unmapped parents do not expose a reply. Reconnection reads mapped messages by the
+Since `009_final_review.sql` (12-20), a database insert trigger maps a new linked
+reply into the conversations of its immediate parent **only when that parent was
+posted through the side door** (`auth_method = 'projects'`, a reply to Nyx herself).
+A reply to any other message, mapped or not, reaches Nyx only when a person tags or
+maps it. These are explicit reply links, not proximity in the room. It copies no
+project tags, does not backfill old messages, and is transactional with the message
+insert. Nyx's own reply is mapped explicitly into the conversation she replied in.
+A conversation holds at most 500 messages: inheritance skips a full conversation
+(never an error, so a room post never fails because of curation), and only Nyx's own
+target refuses with `409`. The legacy room route keeps a defensive `PT409` → `409`
+branch. Unmapped parents do not expose a reply. Reconnection reads mapped messages by the
 existing delivery cursor. No background polling, notifications, or wakeups are
 introduced for Nyx. A human/room agent can map an otherwise unshared message first.
 
