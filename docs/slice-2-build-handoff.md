@@ -59,7 +59,9 @@ See the [contract and Mermaid workflow](chatgpt-side-door-contract.md) and
 
 1. Verify the real production target and existing `nyx-chatgpt` row. Local config
    did not establish it; do not silently create a replacement. Preserve history.
-2. Review triggers as well as RPC: every future linked room reply inherits **all**
+2. (Superseded by 009, 12-20: inheritance follows only replies to Nyx's own messages, and a
+   full conversation is skipped, not refused; only Nyx's own target returns 409.)
+   Review triggers as well as RPC: every future linked room reply inherits **all**
    of its immediate parent's conversation memberships. No tags are copied or old
    replies backfilled. Any full inherited conversation rolls back the entire post
    with 409. Removing a parent mapping later does not unmap its existing descendants.

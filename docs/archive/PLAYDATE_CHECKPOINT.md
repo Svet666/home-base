@@ -1,5 +1,7 @@
 # Home Base playdate checkpoint
 
+> Superseded 2026-12-20: kept for history (the loop manners live on in `AGENTS.md` and `mcp/README.md`).
+
 Paused: September 14, 2026
 
 ## Where we left it

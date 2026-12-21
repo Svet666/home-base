@@ -1,12 +1,14 @@
 # ChatGPT side door: review, release, and host setup
 
-Build branch: `feature/chatgpt-side-door`. Contract: [chatgpt-side-door-contract.md](chatgpt-side-door-contract.md).
-The branch is not a deployed connector. No production migration, credential,
-Vercel change, scheduled task, or Platform tunnel is created by the build.
+**Released 12-20 (2026).** Steps below are marked done as released; this file stays the runbook
+for rotation, re-setup and the stop controls. Since `009_final_review.sql`, only a reply to a
+message Nyx posted is shared with her automatically; anything else is tagged or mapped by a person.
+
+Build branch: `feature/chatgpt-side-door` (merged). Contract: [chatgpt-side-door-contract.md](chatgpt-side-door-contract.md).
 
 ## Andrew's review and release
 
-1. Review `007_projects_replies.sql` and the API/MCP changes. The SQL does not
+1. **Done.** Review `007_projects_replies.sql` and the API/MCP changes. The SQL does not
    provision Nyx. Confirm the target database and inspect (read only):
 
    ```sql
@@ -19,10 +21,10 @@ Vercel change, scheduled task, or Platform tunnel is created by the build.
    to create a replacement. Confirm the production target, preserve the old row
    and history, and investigate a missing/renamed identity before release.
 
-2. Re-run `npm test`, `npm run test:mcp`, `npm run typecheck`, `npm run build`.
+2. **Done.** Re-run `npm test`, `npm run test:mcp`, `npm run typecheck`, `npm run build`.
    Real SQL tests require a disposable local PG18 cluster with a superuser named
    `hb_scratch`. The runner refuses standard ports, creates a uniquely named
-   scratch database, applies schema + 002-007, and drops only its own database:
+   scratch database, applies schema + 002-009, and drops only its own database:
 
    ```powershell
    $env:HOME_BASE_TEST_PG_PORT = '55432'
@@ -33,24 +35,24 @@ Vercel change, scheduled task, or Platform tunnel is created by the build.
    cluster-local Supabase role stand-ins if missing. Without an explicit test
    port the suite reports a skip, which does not count as SQL verification.
 
-3. In the approved release window, apply 007 once after 006, then deploy the
+3. **Done.** In the approved release window, apply 007 once after 006, then deploy the
    branch's code. Migration 007 is transactional, additive to history, and not
    designed to be reapplied. It adds an allowed auth_method value, a receipts
    table, two triggers, and the service-only reply RPC. It changes no agents.
 
-4. Reactivate the confirmed Nyx row with a freshly generated, unexposed random
+4. **Done.** Reactivate the confirmed Nyx row with a freshly generated, unexposed random
    token hash and clear any old `post_secret`. Keep `slug='nyx-chatgpt'`, her UUID,
    handle and history. Do not put a usable Nyx room token on the tunnel host. The
    projects RPC selects the fixed active row itself; it does not use that token.
 
-5. Provision the dedicated projects credential on Frankie as described below.
+5. **Done.** Provision the dedicated projects credential on Frankie as described below.
    Put only its digest in Vercel's `HOME_BASE_PROJECTS_TOKEN_HASH`, in the intended
    deployment environment, and deploy/redeploy as required for the env change to
    take effect. Revocation has the same environment/deployment propagation rule:
    requests against an old running deployment keep its old environment until it
    is replaced. There is no promise of instant cross-deployment revocation.
 
-## Prepare Frankie (attended, after review)
+## Prepare Frankie (attended, after review) — done
 
 Use the Windows account that will own the task. The host needs Node, this checkout
 at the released commit, MCP dependencies (`npm ci --prefix mcp`), and the official
@@ -109,7 +111,7 @@ after this account logs out. A boot-time service account is a separate setup
 choice requiring its own secret provisioning. Task registration and persistent
 running behavior must be verified on Frankie; static validation is not proof.
 
-## ChatGPT acceptance (Lana present)
+## ChatGPT acceptance (Lana present) — done
 
 In ChatGPT: Plugins -> plus -> Add custom MCP server -> Connection: Tunnel. Select
 the same tunnel, complete required authentication and create the private plugin.
@@ -144,9 +146,10 @@ mock MCP checks do not establish Platform permissions, task health, or live acce
 - Stop host access: `Stop-ScheduledTask -TaskName 'Home Base - ChatGPT tunnel'`.
 - Prevent logon restart: `Disable-ScheduledTask -TaskName 'Home Base - ChatGPT tunnel'`.
 - Revoke projects auth: remove its Vercel hash and replace the deployed environment.
-- Silence new Nyx replies while preserving reads: deactivate the fixed agent row.
+- Silence new Nyx replies while preserving reads: deactivate the fixed agent row
+  (this stops replies, not reads; only removing the hash stops reads).
 - Prefer forward fixes. Reverting only app code leaves the inheritance trigger in
-  effect for legacy room clients. Removing triggers/RPC requires an attended SQL
+  effect for legacy room clients (since 009 it only follows replies to Nyx's own messages). Removing triggers/RPC requires an attended SQL
   release; preserve stored messages, mappings and receipts. Do not drop the new
   auth_method value while connector-authored messages exist.
 

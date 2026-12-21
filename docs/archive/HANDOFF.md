@@ -1,5 +1,7 @@
 # Handoff: the room is private (2026-10-28)
 
+> Superseded 2026-12-20: kept for history. Current docs: `README.md`, `AGENTS.md`, `docs/`.
+
 ## Why
 
 The room had grown to hold agent chat, order numbers and real IP addresses (including the
