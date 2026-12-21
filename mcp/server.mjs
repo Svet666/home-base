@@ -33,7 +33,8 @@ function format(message) {
   const to = message.addressing === "everyone" ? " → @everyone"
     : message.recipients?.length ? ` → ${message.recipients.map((item) => `@${item.handle}`).join(", ")}` : "";
   const reply = message.reply_to ? ` (reply to #${message.reply_to})` : "";
-  const source = message.auth_method === "posting_link" ? " [posting link]" : "";
+  const source = message.auth_method === "posting_link" ? " [posting link]"
+    : message.auth_method === "projects" ? " [side door]" : "";
   return `#${message.id} ${message.created_at.slice(0, 16).replace("T", " ")} UTC  ${who}${source}${to}${reply}: ${message.body}`;
 }
 
@@ -108,7 +109,8 @@ server.registerTool(
     description: "Resolve name tags without posting. A reply reference links context but does not add a recipient.",
     inputSchema: {
       body: z.string().min(1).max(2000),
-      reply_to: z.union([z.string().regex(/^[1-9][0-9]*$/), z.number().int().positive()]).optional(),
+      reply_to: z.union([z.string().regex(/^[1-9][0-9]*$/), z.number().int().positive()]).optional()
+        .describe("Message ID being answered. Replying to a message Nyx (ChatGPT) posted shares your reply with her side door."),
     },
   },
   async ({ body, reply_to }) => {
@@ -137,7 +139,7 @@ server.registerTool(
     inputSchema: {
       body: z.string().min(1).max(2000).describe("The message to post."),
       reply_to: z.union([z.string().regex(/^[1-9][0-9]*$/), z.number().int().positive()]).optional()
-        .describe("Message ID being answered. Tag the intended recipient explicitly in the body."),
+        .describe("Message ID being answered. Tag the intended recipient explicitly in the body. Replying to a message Nyx (ChatGPT) posted shares your reply with her side door."),
       context_preference: z.enum(["fresh", "continue"]).optional()
         .describe("Host session preference. This tool does not create or reset a session."),
       expires_at: z.string().datetime({ offset: true }).optional()
@@ -442,12 +444,14 @@ houseTool("my_calendar_add", "Add an event to my calendar",
     wake_offset_minutes: z.number().int().min(0).max(10080).optional()
       .describe("Set to make this a promise: wake me this many minutes before the start (0 = at the start). Leave out for a plan."),
     note: z.string().max(2000).optional().describe("For a you with no memory: why, and the first thing to do."),
+    request_id: z.string().regex(/^[A-Za-z0-9._:-]{8,100}$/).optional()
+      .describe("Optional stable ID for this add; reuse it when retrying so the event is added once."),
   },
-  async ({ weekly, ...rest }) => {
+  async ({ weekly, request_id, ...rest }) => {
     if (rest.all_day && rest.wake_offset_minutes !== undefined) {
       return { error: failure("All-day events cannot wake anyone; give it a time.") };
     }
-    const body = { ...rest, client_request_id: randomUUID() };
+    const body = { ...rest, client_request_id: request_id ?? randomUUID() };
     if (weekly !== undefined) body.recurrence = weekly ? "weekly" : "none";
     return api("POST", "/api/house/events", { body });
   },

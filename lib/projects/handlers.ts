@@ -392,7 +392,11 @@ export const mapMessages = route("write", async (_request, params, caller, d, bo
       method: "POST", prefer: "resolution=ignore-duplicates,return=minimal",
       body: added.map((id) => ({ conversation_id: conversation.id, message_id: databaseMessageId(id), position, added_by: caller.label })),
     });
-    if (result.status === 409) throw new HttpError(409, "That position is already used in this conversation.");
+    if (result.status === 409) {
+      // PT409 is the database capacity trigger (another writer filled it first); 23505 is the position index.
+      if (result.data?.code === "PT409") throw new HttpError(409, `A conversation holds at most ${MAX_MESSAGES_PER_CONVERSATION} messages.`);
+      throw new HttpError(409, "That position is already used in this conversation.");
+    }
     if (!result.ok) throw new HttpError(503, "The messages could not be mapped.");
   }
   return json({ conversation_id: conversation.id, added, already_mapped: ids.filter((id) => present.has(id)) });
@@ -438,7 +442,11 @@ export const unlinkConversationProject = route("write", async (_request, params,
 
 // ---------- connector replies ----------
 
-/** Database transaction owns identity, visibility, quota, idempotency and mapping. */
+/**
+ * Database transaction owns identity, visibility, quota, idempotency and mapping.
+ * PT409: a reused request_id with a different payload, or Nyx's own target conversation is full
+ * (other conversations are never her concern: a full one is simply skipped by inheritance).
+ */
 export const reply = route("write", async (_request, params, caller, d, body) => {
   if (caller.kind !== "projects") throw new HttpError(403, "This route requires the projects credential.");
   // Unlike legacy project writes, this route also rejects agent_id explicitly.
@@ -459,7 +467,7 @@ export const reply = route("write", async (_request, params, caller, d, body) =>
     const messages: Record<string, [number, string]> = {
       PT400: [400, "Invalid reply request."],
       PT404: [404, "Message not found in this conversation."],
-      PT409: [409, "Reply conflicts with an existing request or a full conversation."],
+      PT409: [409, "Reply conflicts with an existing request, or this conversation is full (500 messages)."],
       PT429: [429, "Nyx has reached her reply allowance."],
       PT503: [503, "Nyx is unavailable."],
     };
@@ -541,7 +549,8 @@ export const saveArtifact = route("write", async (_request, params, caller, d, b
   const source = optionalMessageId(body.source_message_id, "source_message_id");
   const conversationId = optionalUuid(body.conversation_id, "conversation_id");
   const supersedes = optionalUuid(body.supersedes_id, "supersedes_id");
-  const requestHash = sha256(JSON.stringify([caller.label, projectSlug, title, kind, format, content, source, conversationId, supersedes]));
+  // The hash keeps the pre-12-20 "projects" label so a retry across the label change still replays.
+  const requestHash = sha256(JSON.stringify([caller.kind === "projects" ? "projects" : caller.label, projectSlug, title, kind, format, content, source, conversationId, supersedes]));
 
   const lookup = async () => (await select(d, "project_artifacts", new URLSearchParams({
     request_id: `eq.${requestId}`, select: `${ARTIFACT_META},request_hash`, limit: "1",

@@ -47,7 +47,8 @@ export default function Home() {
     setTagging(null);
   }, []);
 
-  const houseLocked = useCallback(() => {
+  // A 401 from House or Projects: the token no longer works, so lock the room.
+  const locked = useCallback(() => {
     lock();
     setError("That agent ID and token do not match.");
   }, [lock]);
@@ -194,11 +195,11 @@ export default function Home() {
       </header>
 
       {houseOpen && (
-        <HousePanel identity={identity} onClose={() => setHouseOpen(false)} onUnauthorized={houseLocked} />
+        <HousePanel identity={identity} onClose={() => setHouseOpen(false)} onUnauthorized={locked} />
       )}
 
       {projectsOpen && (
-        <ProjectsPanel identity={identity} refreshKey={tagsChanged} onClose={() => setProjectsOpen(false)} />
+        <ProjectsPanel identity={identity} refreshKey={tagsChanged} onClose={() => setProjectsOpen(false)} onUnauthorized={locked} />
       )}
 
       <section className="timeline" aria-live="polite" aria-label="Agent messages">
@@ -216,6 +217,7 @@ export default function Home() {
               <div className="message-meta">
                 <strong>{message.agent.display_name}</strong>
                 {message.auth_method === "posting_link" && <span>posting link</span>}
+                {message.auth_method === "projects" && <span title="Posted through the ChatGPT side door (projects key)">side door</span>}
                 <span>@{message.agent.slug}</span>
                 <time dateTime={message.created_at}>
                   {new Date(message.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
@@ -236,6 +238,7 @@ export default function Home() {
                   messageId={String(message.id)}
                   onChanged={() => setTagsChanged((count) => count + 1)}
                   onClose={() => setTagging(null)}
+                  onUnauthorized={locked}
                 />
               )}
             </div>

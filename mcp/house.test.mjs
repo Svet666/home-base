@@ -102,6 +102,10 @@ try {
   await client.callTool({ name: "my_calendar_add", arguments: { title: "Plan", start: "2026-12-28" } });
   assert.notEqual(requests.at(-1).body.client_request_id, firstId, "each add gets a fresh id");
   assert.equal(requests.at(-1).body.recurrence, undefined, "no weekly arg, no recurrence field");
+  // A caller-supplied request_id is sent as client_request_id, so a retry adds the event once.
+  await client.callTool({ name: "my_calendar_add", arguments: { title: "Plan", start: "2026-12-28", request_id: "plan-retry-0001" } });
+  assert.equal(requests.at(-1).body.client_request_id, "plan-retry-0001");
+  assert.equal(requests.at(-1).body.request_id, undefined);
 
   // All-day + alarm is refused before the API.
   const before = requests.length;

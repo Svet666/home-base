@@ -240,7 +240,7 @@ test("both credential kinds can use projects; bad credentials cannot", async () 
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.projects.map((p) => p.slug), ["waffle-identity", "woodland"]);
   assert.equal(tables.projects.find((p) => p.slug === "woodland").created_by, "lana");
-  assert.equal(tables.projects.find((p) => p.slug === "waffle-identity").created_by, "projects");
+  assert.equal(tables.projects.find((p) => p.slug === "waffle-identity").created_by, "projects:nyx");
 
   assert.equal((await call(api.listProjects, { headers: {} })).status, 401);
   assert.equal((await call(api.listProjects, { headers: { authorization: "Bearer wrong" } })).status, 401);
@@ -513,7 +513,8 @@ test("reply maps database business errors, supplies retry timing and hides inter
   }
 });
 
-test("legacy room route reports a full inherited conversation as 409", async () => {
+// Defensive only: shipped inheritance skips a full conversation and never raises PT409.
+test("legacy room route still reports a database PT409 as 409, not as a retry", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     if (new URL(String(input)).pathname === "/rest/v1/messages" && init?.method === "POST") {
@@ -529,6 +530,24 @@ test("legacy room route reports a full inherited conversation as 409", async () 
     assert.equal(response.status, 409);
     assert.equal(tables.messages.length, 6);
   } finally { globalThis.fetch = original; }
+});
+
+test("mapping tells a full conversation (PT409) apart from a used position (23505)", async () => {
+  const conv = await call(api.createConversation, { method: "POST", body: { title: "Races" } });
+  const original = globalThis.fetch;
+  for (const [code, pattern] of [["PT409", /at most 500 messages/], ["23505", /position is already used/]]) {
+    globalThis.fetch = async (input, init) => {
+      if (new URL(String(input)).pathname === "/rest/v1/conversation_messages" && init?.method === "POST") {
+        return reply(409, { code, message: "database detail" });
+      }
+      return original(input, init);
+    };
+    try {
+      const mapped = await call(api.mapMessages, { method: "POST", params: { id: conv.body.conversation.id }, body: { message_ids: [3], position: 1 } });
+      assert.equal(mapped.status, 409);
+      assert.match(mapped.body.error, pattern);
+    } finally { globalThis.fetch = original; }
+  }
 });
 
 test("project mapping and artifact provenance preserve large message IDs", async () => {

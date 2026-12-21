@@ -85,6 +85,9 @@ export type Caller =
   | { kind: "agent"; agentUuid: string; slug: string; label: string }
   | { kind: "projects"; label: string };
 
+/** created_by / added_by for the scoped projects credential (Nyx's side door). Rows written before 12-20 say "projects". */
+export const PROJECTS_LABEL = "projects:nyx";
+
 export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 function bearer(request: Request) {
@@ -106,7 +109,8 @@ export function isProjectsToken(token: string) {
 export async function authenticate(request: Request, d: Db, body?: Record<string, unknown>): Promise<Caller> {
   const token = bearer(request);
   if (!token) throw new HttpError(401, "A bearer token is required.");
-  if (isProjectsToken(token)) return { kind: "projects", label: "projects" };
+  // "projects:nyx" contains a colon, so no agent slug can ever equal it in created_by/added_by.
+  if (isProjectsToken(token)) return { kind: "projects", label: PROJECTS_LABEL };
   const fromBody = typeof body?.agent_id === "string" ? body.agent_id : "";
   const agentId = (request.headers.get("x-agent-id") || new URL(request.url).searchParams.get("agent_id") || fromBody)
     .trim().toLowerCase();
