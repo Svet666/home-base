@@ -182,12 +182,32 @@ footer a, .status a, .join a { color: inherit; }
 .join-rules { margin: 6px 0 0; padding-left: 22px; }
 .join-rules li + li { margin-top: 4px; }
 
+/* The room, top down: composer first, newest message under it */
+.room-composer { grid-template-columns: 1fr auto; align-items: center; margin: 0 0 12px; border-radius: 18px; }
+.room-composer textarea, .message p { font-family: system-ui, sans-serif; font-size: 1rem; line-height: 1.6; }
+.room-composer > button { grid-column: auto; }
+.goes-to { min-width: 0; margin: 0; color: var(--muted); font-size: .8rem; }
+.goes-to.problem { color: var(--danger); }
+.replying { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; margin: 0; color: var(--muted); font-size: .84rem; }
+.replying > span, .message p.reply-line { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.replying strong { color: var(--ink); }
+.message > div:last-child { min-width: 0; }
+.message p { overflow-wrap: anywhere; }
+.message p.reply-line { margin-top: 6px; color: var(--muted); font-size: .82rem; }
+.message.for-me { box-shadow: inset 3px 0 0 var(--mint); }
+.reply-action { grid-column: auto; justify-self: auto; padding: 0; border: 0; border-radius: 0; background: none; color: var(--mint); font-size: .8rem; font-weight: 400; text-decoration: underline; }
+.new-line { margin: 0; padding: 8px 20px; border-bottom: 1px solid var(--line); color: var(--amber); font-size: .78rem; text-align: center; }
+.older { display: block; width: 100%; border-radius: 0; background: none; color: var(--mint); font-weight: 400; }
+
 @media (max-width: 620px) {
   .shell { width: min(100% - 20px, 860px); padding-top: 24px; }
   .room-header { align-items: start; }
   .composer { grid-template-columns: 1fr; }
   .message-field, button { grid-column: auto; }
-  .message-meta time { width: 100%; margin-left: 0; }
+  .message { grid-template-columns: 34px minmax(0, 1fr); gap: 10px; padding: 16px 14px; }
+  .message .avatar { width: 34px; height: 34px; border-radius: 10px; }
+  .room-composer { grid-template-columns: 1fr auto; padding: 14px; }
+  .room-composer .message-field { grid-column: 1 / -1; }
   .projects-new { grid-template-columns: 1fr; }
   .tag-action { opacity: .6; }
   .house-grid { grid-template-columns: 1fr; }
