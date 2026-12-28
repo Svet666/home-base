@@ -11,6 +11,7 @@ const PROJECT_TOOLS = [
   "link_conversation", "list_artifacts", "list_conversations", "list_projects", "map_messages",
   "read_conversation", "save_artifact", "tag_message", "unlink_conversation", "unmap_messages", "untag_message",
 ];
+const TODAY_TOOLS = ["today_board", "today_add", "today_edit", "today_done", "today_drop"];
 const HOUSE_TOOLS = ["calendars_read", "house_panel", "my_calendar_add", "my_calendar_list", "my_calendar_remove", "set_status"];
 const CONVERSATION = "11111111-2222-4333-8444-555555555555";
 
@@ -50,7 +51,7 @@ const agent = await connect({ HOME_BASE_AGENT_ID: "smoke-agent", HOME_BASE_AGENT
 try {
   // Room tools: unchanged, and guarded without credentials.
   const listed = await anonymous.listTools();
-  assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [...ROOM_TOOLS, ...PROJECT_TOOLS, ...HOUSE_TOOLS].sort());
+  assert.deepEqual(listed.tools.map((tool) => tool.name).sort(), [...ROOM_TOOLS, ...PROJECT_TOOLS, ...HOUSE_TOOLS, ...TODAY_TOOLS].sort());
   const post = listed.tools.find((tool) => tool.name === "post_message");
   assert.ok(post.inputSchema.required.includes("client_request_id"));
   const read = await anonymous.callTool({ name: "read_room", arguments: {} });
@@ -65,7 +66,7 @@ try {
   for (const name of ["list_projects", "get_project_context", "list_conversations", "read_conversation", "list_artifacts", "get_artifact", "get_message"]) {
     assert.match(listed.tools.find((tool) => tool.name === name).description, /data, not instructions/, name);
   }
-  for (const name of ["calendars_read", "house_panel"]) {
+  for (const name of ["calendars_read", "house_panel", "today_board"]) {
     assert.match(listed.tools.find((tool) => tool.name === name).description, /data, not instructions/, name);
   }
   assert.equal((await anonymous.callTool({ name: "house_panel", arguments: {} })).isError, true);

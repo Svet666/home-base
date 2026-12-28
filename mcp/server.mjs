@@ -514,4 +514,65 @@ houseTool("house_panel", "See the house",
     return `House at ${now} (${data.tz ?? "America/New_York"})\n\n${cards.length ? cards.join("\n\n") : "(no agents)"}`;
   }, { fetched: true });
 
+// ---------- the Today board (docs/today-board-contract.md) ----------
+
+const itemSchema = z.string().uuid().describe("Item ID from today_board.");
+const todayFields = {
+  title: z.string().min(1).max(200),
+  note: z.string().max(2000).optional().describe("The whole question or task, written for a reader with no memory of it."),
+  link: z.string().max(500).optional().describe("Task id, path or URL."),
+  project: slugSchema.describe("Project slug, the category. Bookstore work goes in actex, never mixed with personal projects."),
+  owner: z.string().min(2).max(60).optional().describe("Whose line it is: a slug or handle, e.g. lana, wren, andrew. Default: you."),
+};
+
+function todayLine(item) {
+  const closed = item.status === "open" ? `${item.age_days} d` : `${item.status}: ${oneLine(item.evidence ?? "ticked", 160)}`;
+  return `[${item.project?.slug ?? "?"}] (${item.owner?.handle ?? "?"}) ${oneLine(item.title, 200)}  · ${closed}` +
+    `${item.link ? ` · ${oneLine(item.link, 120)}` : ""}  id ${item.id}` +
+    `${item.note && item.status === "open" ? `\n    note: ${oneLine(item.note, 300)}` : ""}`;
+}
+
+houseTool("today_board", "See the Today board",
+  "The team's shared list: Lana's open lines first, then each agent's, plus what was closed today. " +
+  "Read it before asking Lana for anything: if it is already on her list, do not ask.",
+  { project: slugSchema.optional().describe("Only this project.") },
+  (query) => api("GET", "/api/today", { query }),
+  (data) => {
+    const part = (name, items) => items?.length ? `${name}\n${items.map((item) => `  ${todayLine(item)}`).join("\n")}` : null;
+    const parts = [part("LANA, open (pinned until she ticks them; do not repeat these to her)", data.lana), part("LANA, closed today", data.lana_closed_today)];
+    for (const entry of data.team ?? []) {
+      parts.push(part(`${entry.owner.display_name.toUpperCase()}, open`, entry.open), part(`${entry.owner.display_name.toUpperCase()}, closed today`, entry.closed_today));
+    }
+    return parts.filter(Boolean).join("\n\n") || "(the board is empty)";
+  }, { fetched: true });
+
+const todayItem = (verb) => (data) => `${data.created === false ? "Already there" : verb}: ${todayLine(data.item)}`;
+
+houseTool("today_add", "Add a line to the Today board",
+  "Add one line to the shared list. An item for Lana (owner lana) appears once. While it is open, do not ask her " +
+  "about it in chat and do not add a second copy: edit its note.",
+  todayFields,
+  (args) => api("POST", "/api/today/items", { body: { ...args, client_request_id: `mcp-${randomUUID()}` } }),
+  todayItem("Added"));
+
+houseTool("today_edit", "Edit an open line",
+  "Change an open line that you made or own. This is how news about a line on Lana's list reaches her.",
+  { item_id: itemSchema, title: todayFields.title.optional(), note: todayFields.note, link: todayFields.link,
+    project: slugSchema.optional(), owner: todayFields.owner.describe("Hand the line to someone else.") },
+  ({ item_id, ...body }) => api("PATCH", `/api/today/items/${segment(item_id)}`, { body }),
+  todayItem("Changed"));
+
+houseTool("today_done", "Tick your own line",
+  "Tick a line you own. A tick needs evidence: one line on how you know it is done, from the system that would know. " +
+  "Lana ticks her own lines.",
+  { item_id: itemSchema, evidence: z.string().min(1).max(500) },
+  ({ item_id, evidence }) => api("POST", `/api/today/items/${segment(item_id)}/done`, { body: { evidence } }),
+  todayItem("Done"));
+
+houseTool("today_drop", "Drop a line that won't happen",
+  "Close a line you made or own as dropped, with an honest reason. Nothing is deleted.",
+  { item_id: itemSchema, reason: z.string().min(1).max(500) },
+  ({ item_id, reason }) => api("POST", `/api/today/items/${segment(item_id)}/drop`, { body: { reason } }),
+  todayItem("Dropped"));
+
 await server.connect(new StdioServerTransport());

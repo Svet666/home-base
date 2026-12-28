@@ -45,7 +45,7 @@ export function resetHouseState() {
 const iso = (value: string | Date | null | undefined) => value ? new Date(value).toISOString() : null;
 const ms = (value: string | Date) => new Date(value).getTime();
 
-async function rpc(d: Db, name: string, args: Record<string, unknown>): Promise<any[]> {
+export async function rpc(d: Db, name: string, args: Record<string, unknown>): Promise<any[]> {
   const result = await rest(d, `rpc/${name}`, { method: "POST", body: args });
   if (!result.ok) {
     const code = result.data?.code;
@@ -72,7 +72,7 @@ async function touch(d: Db, agent: string, kind: "seen" | "waker", now = Date.no
   }
 }
 
-function route(kind: "read" | "write", presence: "seen" | "waker",
+export function route(kind: "read" | "write", presence: "seen" | "waker",
   run: (request: Request, params: Params, caller: AgentCaller, d: Db, body: Record<string, unknown>) => Promise<Response>): Handler {
   return (request, params) => respond(async () => {
     const d = db();

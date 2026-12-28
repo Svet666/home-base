@@ -216,3 +216,28 @@ footer a, .status a, .join a { color: inherit; }
 
 .house-finished { margin-top: 0.4rem; }
 .house-finished summary { cursor: pointer; font-size: 0.85rem; opacity: 0.75; }
+
+.today h3 { margin: 16px 0 6px; font: 650 1.05rem system-ui, sans-serif; }
+.today h4 { margin: 12px 0 4px; color: var(--mint); font-size: .72rem; font-weight: 400; letter-spacing: .1em; }
+.today ul { margin: 0; padding: 0; list-style: none; }
+.today small { color: var(--muted); font-size: .76rem; }
+.today li p, .today details p { margin: 4px 0; color: var(--muted); font: .86rem/1.5 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.today summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
+.today .house-card li { display: grid; gap: 2px; padding: 5px 0; font-size: .82rem; }
+.today-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.today-filter button { padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font-size: .8rem; font-weight: 400; }
+.today-filter button[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+.today-line { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.today-line label { display: flex; align-items: flex-start; gap: 12px; color: var(--ink); font: 600 1rem/1.4 system-ui, sans-serif; cursor: pointer; }
+.today-line label span { min-width: 0; overflow-wrap: anywhere; }
+.today-line input[type="checkbox"] { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--mint); }
+.today-line > p, .today-line > small, .today-drop { display: block; margin-left: 36px !important; }
+.today-undo { margin: 6px 0; padding: 8px 12px; border: 1px solid #2f5a4b; border-radius: 10px; font-size: .84rem; }
+.today-drop { display: flex !important; gap: 8px; margin-top: 8px; }
+.today-drop input { flex: 1; min-width: 0; }
+.today-closed { margin-top: 8px; }
+.today-closed li { display: grid; gap: 2px; padding: 4px 0; color: var(--muted); font-size: .82rem; }
+.today-add { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.today-add form { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-top: 8px; }
+.today-add input, .today-add textarea { grid-column: 1 / -1; }
+@media (max-width: 620px) { .today-add form { grid-template-columns: 1fr; } }

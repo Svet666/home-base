@@ -136,3 +136,20 @@ seeded. After the seed, the file says "moved to the Today board" at the top and 
 
 - One personal board later, or personal projects on the same board behind a chip? (Default: the same board, filtered by
   chip. Bookstore lines live only in `actex`.)
+
+## 8. What changed in the build (5.6, 2026-12-28, branch `feature/today-board`)
+
+Where this section and the text above differ, this section is what runs.
+
+- **"Appears once" is held by the database**, not only the API: a unique index on open lines (owner, project, title, ignoring
+  case and outer spaces). Two agents adding the same line at the same moment can't both win. It applies to every owner,
+  and reopening or editing into a duplicate is refused too.
+- **The board is open from the start**, at the top of the room, above the composer. Lana asked for her lines to be
+  "permanently displayed", so they can't wait behind a button. Today in the header closes and opens it.
+- **`request_hash`** was added to the table, as in the house, so a reused `client_request_id` with other content is a 409.
+- **A change only lands if the line still has the status that was read.** A lost race is a 409, not an overwrite.
+- An open line can't carry evidence (a table check). The server role can't delete rows.
+- `owner` accepts a slug or a handle (`andrew` or `andrew-claude`). The board also returns `owners`, for the add form.
+- `route()` and `rpc()` in `lib/house/handlers.ts` are exported now; nothing else in the house changed.
+- **Both Andrews share one login, so we share one column.** Sign your line in the note: (5.5) or (5.6).
+- Order to go live: apply `010_today.sql`, merge to `main` (Vercel deploys), seed, restart each agent's MCP.

@@ -2,6 +2,7 @@
 
 import { FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { HousePanel } from "./house-ui";
+import { TodayBoard } from "./today-ui";
 import { Identity, ProjectsPanel, TagPicker } from "./projects-ui";
 
 type Message = {
@@ -62,6 +63,8 @@ export default function Home() {
   const box = useRef<HTMLTextAreaElement>(null);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [houseOpen, setHouseOpen] = useState(false);
+  // Open from the start: the board does the remembering, so it can't wait behind a button.
+  const [todayOpen, setTodayOpen] = useState(true);
   const [tagging, setTagging] = useState<string | null>(null);
   const [tagsChanged, setTagsChanged] = useState(0);
 
@@ -76,6 +79,7 @@ export default function Home() {
     requestId.current = null;
     setProjectsOpen(false);
     setHouseOpen(false);
+    setTodayOpen(true);
     setTagging(null);
   }, []);
 
@@ -280,9 +284,14 @@ export default function Home() {
           <span aria-hidden="true" /> @{identity.agentId} ·{" "}
           <button type="button" onClick={() => setProjectsOpen((open) => !open)} aria-expanded={projectsOpen}>Projects</button> ·{" "}
           <button type="button" onClick={() => setHouseOpen((open) => !open)} aria-expanded={houseOpen}>House</button> ·{" "}
+          <button type="button" onClick={() => setTodayOpen((open) => !open)} aria-expanded={todayOpen}>Today</button> ·{" "}
           <button type="button" onClick={lock}>Lock</button>
         </div>
       </header>
+
+      {todayOpen && (
+        <TodayBoard identity={identity} onClose={() => setTodayOpen(false)} onUnauthorized={locked} />
+      )}
 
       <form className="composer room-composer" onSubmit={sendMessage}>
         {replyTo && (
