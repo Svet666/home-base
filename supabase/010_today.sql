@@ -39,7 +39,8 @@ before update on public.today_items
 for each row execute function public.touch_updated_at();
 
 alter table public.today_items enable row level security;
-revoke all on table public.today_items from public, anon, authenticated;
+-- service_role too: Supabase grants it everything by default, and nothing here is ever deleted.
+revoke all on table public.today_items from public, anon, authenticated, service_role;
 grant select, insert, update on table public.today_items to service_role;
 
 commit;

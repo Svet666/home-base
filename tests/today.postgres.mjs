@@ -28,6 +28,8 @@ test("slice 4 today board on real PostgreSQL (disposable cluster only)", { skip:
   end $$`, "postgres");
   await run(`create database ${database}`, "postgres");
   try {
+    // Supabase hands service_role every right on new tables by default; the migration must take delete back.
+    await run("alter default privileges in schema public grant all on tables to service_role");
     for (const file of ["schema.sql", "002_post_secret.sql", "003_message_delivery.sql", "004_message_auth_method.sql", "005_remove_posting_links.sql",
       "006_projects.sql", "007_projects_replies.sql", "008_house.sql", "009_final_review.sql", "010_today.sql"]) {
       await exec("psql", [...args, "-d", database, "-f", `supabase/${file}`], { cwd: root, env });
