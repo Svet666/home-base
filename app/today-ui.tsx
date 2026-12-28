@@ -111,9 +111,13 @@ export function TodayBoard({ identity, onClose, onUnauthorized }: { identity: Id
   const drop = (item: Item, reason: string) => act(item.id, `/api/today/items/${item.id}/drop`, "POST", { reason });
 
   const canTick = board?.me === LANA;
-  const shown = (items: Item[]) => (filter ? items.filter((item) => item.project?.slug === filter) : items);
-  const every = board ? [...board.lana, ...board.lana_closed_today, ...board.team.flatMap((entry) => [...entry.open, ...entry.closed_today])] : [];
-  const chips = board?.projects.filter((project) => project.slug === filter || every.some((item) => item.project?.slug === project.slug)) ?? [];
+    const every = board ? [...board.lana, ...board.lana_closed_today, ...board.team.flatMap((entry) => [...entry.open, ...entry.closed_today])] : [];
+  // From the lines, not from board.projects: her line in an archived project still needs its group.
+  const chips = [...new Map(every.flatMap((item) => (item.project ? [[item.project.slug, item.project] as const] : []))).values()]
+    .sort((a, b) => a.title.localeCompare(b.title));
+  // If the last line of the chosen project goes away, fall back to All instead of an empty board.
+  const active = chips.some((project) => project.slug === filter) ? filter : "";
+  const shown = (items: Item[]) => (active ? items.filter((item) => item.project?.slug === active) : items);
   const mine = shown(board?.lana ?? []);
   const mineDone = shown(board?.lana_closed_today ?? []);
   const groups = chips.map((project) => ({ project, items: mine.filter((item) => item.project?.slug === project.slug) })).filter((group) => group.items.length);
@@ -137,9 +141,9 @@ export function TodayBoard({ identity, onClose, onUnauthorized }: { identity: Id
         <>
           {chips.length > 1 && (
             <div className="today-filter" role="group" aria-label="Filter by project">
-              <button type="button" aria-pressed={filter === ""} onClick={() => setFilter("")}>All</button>
+              <button type="button" aria-pressed={active === ""} onClick={() => setFilter("")}>All</button>
               {chips.map((project) => (
-                <button key={project.slug} type="button" aria-pressed={filter === project.slug} onClick={() => setFilter(project.slug)}>{project.title}</button>
+                <button key={project.slug} type="button" aria-pressed={active === project.slug} onClick={() => setFilter(project.slug)}>{project.title}</button>
               ))}
             </div>
           )}
@@ -182,7 +186,7 @@ export function TodayBoard({ identity, onClose, onUnauthorized }: { identity: Id
             ))}
           </div>
 
-          <AddLine board={board} project={filter} busy={busy === "add"} onAdd={(body) => act("add", "/api/today/items", "POST", body)} />
+          <AddLine board={board} project={active} busy={busy === "add"} onAdd={(body) => act("add", "/api/today/items", "POST", body)} />
         </>
       )}
     </section>

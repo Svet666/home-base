@@ -556,7 +556,8 @@ houseTool("today_add", "Add a line to the Today board",
   todayItem("Added"));
 
 houseTool("today_edit", "Edit an open line",
-  "Change an open line that you made or own. This is how news about a line on Lana's list reaches her.",
+  "Change an open line that you made or own. This is how news about a line on Lana's list reaches her. " +
+  "Only Lana can give one of her lines to another owner.",
   { item_id: itemSchema, title: todayFields.title.optional(), note: todayFields.note, link: todayFields.link,
     project: slugSchema.optional(), owner: todayFields.owner.describe("Hand the line to someone else.") },
   ({ item_id, ...body }) => api("PATCH", `/api/today/items/${segment(item_id)}`, { body }),
@@ -570,7 +571,8 @@ houseTool("today_done", "Tick your own line",
   todayItem("Done"));
 
 houseTool("today_drop", "Drop a line that won't happen",
-  "Close a line you made or own as dropped, with an honest reason. Nothing is deleted.",
+  "Close a line you made or own as dropped, with an honest reason. Nothing is deleted. " +
+  "Only Lana drops a line on her list: if it was filed in error, say so in its note.",
   { item_id: itemSchema, reason: z.string().min(1).max(500) },
   ({ item_id, reason }) => api("POST", `/api/today/items/${segment(item_id)}/drop`, { body: { reason } }),
   todayItem("Dropped"));

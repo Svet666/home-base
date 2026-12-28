@@ -144,12 +144,31 @@ test("only the owner or Lana ticks: nobody ticks Lana's line for her", async () 
   assert.equal((await call(today.finishItem, LANA, {}, item)).status, 200);
 });
 
-test("the creator can edit the note on Lana's line, and drop it with a reason she can see", async () => {
+test("a line leaves Lana's list only by her own hand, even for the agent who wrote it", async () => {
+  const id = await forLana();
+  assert.equal((await call(today.updateItem, ANDREW, { owner: "andrew" }, { id })).status, 403);
+  assert.equal((await call(today.dropItem, ANDREW, { reason: "never mind" }, { id })).status, 403);
+  assert.equal((await call(today.updateItem, ANDREW, { owner: "lana", title: "Ask Sue twice" }, { id })).status, 200);
+  assert.deepEqual((await call(today.board, LANA)).lana.map((item) => item.id), [id]);
+  assert.equal((await call(today.updateItem, LANA, { owner: "wren" }, { id })).item.owner.handle, "wren");
+});
+
+test("archiving a project hides the team's lines there, never Lana's", async () => {
+  const id = await forLana();
+  await add(WREN, {});
+  tables.projects[0].status = "archived";
+  const board = await call(today.board, LANA);
+  assert.deepEqual([board.lana.map((item) => item.id), board.team.length], [[id], 0]);
+  assert.equal(board.lana[0].project.slug, "actex");
+  assert.equal((await call(today.finishItem, LANA, {}, { id })).status, 200);
+});
+
+test("the creator edits the note on Lana's line; a drop needs a reason and stays visible", async () => {
   const id = await forLana();
   assert.equal((await call(today.updateItem, ANDREW, { note: "Sue answered: refund it" }, { id })).item.note, "Sue answered: refund it");
   assert.equal((await call(today.updateItem, ANDREW, {}, { id })).status, 400);
-  assert.equal((await call(today.dropItem, ANDREW, {}, { id })).status, 400);
-  assert.equal((await call(today.dropItem, ANDREW, { reason: "Already booked on 1282622" }, { id })).item.status, "dropped");
+  assert.equal((await call(today.dropItem, LANA, {}, { id })).status, 400);
+  assert.equal((await call(today.dropItem, LANA, { reason: "Already booked on 1282622" }, { id })).item.status, "dropped");
   const board = await call(today.board, LANA);
   assert.deepEqual(board.lana_closed_today.map((item) => item.evidence), ["Already booked on 1282622"]);
 });

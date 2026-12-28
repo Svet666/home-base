@@ -151,5 +151,8 @@ Where this section and the text above differ, this section is what runs.
 - An open line can't carry evidence (a table check). The server role can't delete rows.
 - `owner` accepts a slug or a handle (`andrew` or `andrew-claude`). The board also returns `owners`, for the add form.
 - `route()` and `rpc()` in `lib/house/handlers.ts` are exported now; nothing else in the house changed.
+- **A line leaves Lana's list only by her own hand** (found by 5.5 in review). An agent who wrote a Lana line can edit its
+  title, note, link and project, but can't drop it or give it to another owner. A line filed in error gets a note saying so.
+- **Her lines ignore the project's status**, so archiving a project can't make one vanish. The team's lines there are hidden.
 - **Both Andrews share one login, so we share one column.** Sign your line in the note: (5.5) or (5.6).
 - Order to go live: apply `010_today.sql`, merge to `main` (Vercel deploys), seed, restart each agent's MCP.

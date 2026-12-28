@@ -127,6 +127,12 @@ function allow(caller: AgentCaller, row: any, who: "owner" | "creator or owner")
   throw new HttpError(403, `Only the ${who} (or Lana) can do that.`);
 }
 
+/** A line leaves Lana's list only by her own hand: nobody else drops it or gives it to another owner. */
+function keepOnLanasList(caller: AgentCaller, row: any, all: People) {
+  if (isLana(caller) || all.agents.find((agent) => agent.id === row.owner_id)?.slug !== LANA) return;
+  throw new HttpError(403, "Only Lana can take a line off her list. Say what changed in its note.");
+}
+
 export const createItem = route("write", "seen", async (_request, _params, caller, d, body) => {
   onlyFields(body, ["project", "owner", "title", "note", "link", "client_request_id"]);
   const all = await people(d);
@@ -179,7 +185,10 @@ export const updateItem = route("write", "seen", async (_request, params, caller
   if (has(body, "note")) patch.note = note(body.note);
   if (has(body, "link")) patch.link = text(body.link, "link", 500, false);
   if (has(body, "project")) patch.project_id = findProject(all, body.project).id;
-  if (has(body, "owner")) patch.owner_id = findOwner(all, body.owner).id;
+  if (has(body, "owner")) {
+    patch.owner_id = findOwner(all, body.owner).id;
+    if (patch.owner_id !== row.owner_id) keepOnLanasList(caller, row, all);
+  }
   if (!Object.keys(patch).length) throw new HttpError(400, "Nothing to change.");
   return json({ item: toItem(await change(d, row, patch, all), all) });
 });
@@ -189,6 +198,7 @@ const close = (status: "done" | "dropped") => route("write", "seen", async (_req
   onlyFields(body, [field]);
   const [all, row] = await Promise.all([people(d), itemById(d, uuid(params.id, "item ID"))]);
   allow(caller, row, status === "done" ? "owner" : "creator or owner");
+  if (status === "dropped") keepOnLanasList(caller, row, all);
   if (row.status === status) return json({ item: toItem(row, all) });
   if (row.status !== "open") throw new HttpError(409, `This item is already ${row.status}. Reopen it first.`);
   const why = shortText(body[field], field, status === "dropped" ? "reason is required: say why it won't happen."
@@ -228,10 +238,11 @@ export const board = route("read", "seen", async (request, _params, caller, d) =
     read({ status: "eq.open", order: "created_at.asc" }),
     read({ status: "in.(done,dropped)", closed_at: `gte.${new Date(days[0].day_start).toISOString()}`, order: "closed_at.desc" }),
   ]);
-  const visible = new Set(shown.map((project) => project.id));
-  const items = (rows: any[], owner: string) => rows
-    .filter((row) => row.owner_id === owner && visible.has(row.project_id)).map((row) => toItem(row, all, now.getTime()));
   const lana = all.agents.find((agent) => agent.slug === LANA);
+  const visible = new Set(shown.map((project) => project.id));
+  // Lana's lines ignore the project's status: archiving a project must not make one vanish unticked.
+  const items = (rows: any[], owner: string) => rows
+    .filter((row) => row.owner_id === owner && (visible.has(row.project_id) || (!only && owner === lana?.id))).map((row) => toItem(row, all, now.getTime()));
   const team = all.agents.filter((agent) => agent.slug !== LANA)
     .map((agent) => ({
       owner: { slug: agent.slug, handle: agent.handle, display_name: agent.display_name },
